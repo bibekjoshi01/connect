@@ -1,8 +1,11 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/components.dart';
+import '../models/preview_data.dart';
+import 'settings_pages.dart';
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
     super.key,
     required this.username,
@@ -10,6 +13,9 @@ class ProfileScreen extends StatelessWidget {
     required this.onEditProfile,
     required this.onThemeChanged,
     required this.onReset,
+    required this.contacts,
+    required this.preferences,
+    required this.onContactsChanged,
   });
   final String username;
   final ThemeMode themeMode;
@@ -17,7 +23,15 @@ class ProfileScreen extends StatelessWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final VoidCallback onReset;
 
-  String get _appearance => switch (themeMode) {
+  final List<PreviewContact> contacts;
+  final PreviewPreferences preferences;
+  final VoidCallback onContactsChanged;
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  String get _appearance => switch (widget.themeMode) {
     ThemeMode.system => 'Use device setting',
     ThemeMode.light => 'Light',
     ThemeMode.dark => 'Dark',
@@ -46,24 +60,24 @@ class ProfileScreen extends StatelessWidget {
                 (
                   ThemeMode.system,
                   'Use device setting',
-                  Icons.brightness_auto_outlined,
+                  CupertinoIcons.device_phone_portrait,
                 ),
-                (ThemeMode.light, 'Light', Icons.light_mode_outlined),
-                (ThemeMode.dark, 'Dark', Icons.dark_mode_outlined),
+                (ThemeMode.light, 'Light', CupertinoIcons.sun_max),
+                (ThemeMode.dark, 'Dark', CupertinoIcons.moon),
               ])
                 ListTile(
                   key: ValueKey('theme-${option.$1.name}'),
                   leading: Icon(option.$3),
                   title: Text(option.$2),
-                  trailing: option.$1 == themeMode
+                  trailing: option.$1 == widget.themeMode
                       ? Icon(
-                          Icons.check_rounded,
+                          CupertinoIcons.check_mark,
                           color: Theme.of(context).colorScheme.primary,
                         )
                       : null,
-                  selected: option.$1 == themeMode,
+                  selected: option.$1 == widget.themeMode,
                   onTap: () {
-                    onThemeChanged(option.$1);
+                    widget.onThemeChanged(option.$1);
                     Navigator.pop(sheetContext);
                   },
                 ),
@@ -73,102 +87,188 @@ class ProfileScreen extends StatelessWidget {
       );
 
   Future<void> _reset(BuildContext context) async {
-    final reset = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('Start fresh?'),
-        content: const Text(
-          'This clears your preview name and appearance. No real account is affected.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Reset preview'),
+    final reset = await confirmAction(
+      context,
+      title: 'Start fresh?',
+      message: 'This clears your preview profile, contacts, preferences and history changes. Sample data is restored. No real account is affected.',
+      action: 'Reset preview',
+    );
+    if (context.mounted && reset == true) widget.onReset();
+  }
+
+  void _open(Widget page) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+  Widget _row(
+    IconData icon,
+    String title,
+    VoidCallback action, {
+    String? subtitle,
+    Key? key,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final inline =
+        MediaQuery.sizeOf(context).width >= 360 &&
+        MediaQuery.textScalerOf(context).scale(17) <= 23;
+    final color = switch (title) {
+      'Appearance' => const Color(0xFF606775),
+      'Notifications & sounds' => const Color(0xFFFF453A),
+      'Blocked contacts' => const Color(0xFFAF52DE),
+      'Privacy & device' => const Color(0xFF34A565),
+      'My Call ID' => const Color(0xFF00A1A8),
+      _ => const Color(0xFF007AFF),
+    };
+    return ListTile(
+      key: key,
+      minTileHeight: 54,
+      leading: SettingsIcon(icon, color: color),
+      title: Text(title),
+      subtitle: subtitle != null && !inline ? Text(subtitle) : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (subtitle != null && inline) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 108),
+              child: Text(
+                subtitle,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Icon(
+            CupertinoIcons.chevron_right,
+            size: 13,
+            color: colors.onSurfaceVariant.withValues(alpha: .6),
           ),
         ],
       ),
+      onTap: action,
     );
-    if (context.mounted && reset == true) onReset();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return PageContent(
-      children: [
-        const SizedBox(height: 12),
-        Center(
-          child: CircleAvatar(
-            radius: 32,
-            backgroundColor: colors.surfaceContainerLow,
-            foregroundColor: colors.onSurfaceVariant,
-            child: Text(
-              username[0].toUpperCase(),
-              style: const TextStyle(fontSize: 26),
+  Widget build(BuildContext context) => PageContent(
+    children: [
+      SurfaceCard(
+        padding: EdgeInsets.zero,
+        child: ListTile(
+          contentPadding: const EdgeInsets.all(20),
+          leading: PersonAvatar(widget.username, radius: 30),
+          title: Text(
+            '@${widget.username}',
+            key: const ValueKey('preview-username'),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          subtitle: const Text('Preview profile'),
+          trailing: Icon(
+            CupertinoIcons.chevron_right,
+            size: 14,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          onTap: widget.onEditProfile,
+        ),
+      ),
+      const SectionLabel('Account'),
+      SurfaceCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            _row(
+              CupertinoIcons.person,
+              'Edit profile',
+              widget.onEditProfile,
+              key: const ValueKey('edit-profile'),
             ),
-          ),
+            const Divider(indent: 58, height: .5),
+            _row(
+              CupertinoIcons.number,
+              'My Call ID',
+              () => _open(MyCallIdScreen(username: widget.username)),
+              subtitle: 'Sample',
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        Text(
-          '@$username',
-          key: const ValueKey('preview-username'),
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SectionLabel('Preferences'),
+      SurfaceCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            _row(
+              CupertinoIcons.circle_lefthalf_fill,
+              'Appearance',
+              () => _chooseAppearance(context),
+              subtitle: _appearance,
+              key: const ValueKey('appearance'),
+            ),
+            const Divider(indent: 58, height: .5),
+            _row(
+              CupertinoIcons.bell,
+              'Notifications & sounds',
+              () => _open(
+                PreferencesScreen(
+                  notifications: widget.preferences.notifications,
+                  sounds: widget.preferences.keypadSounds,
+                  onNotifications: (value) =>
+                      setState(() => widget.preferences.notifications = value),
+                  onSounds: (value) =>
+                      setState(() => widget.preferences.keypadSounds = value),
+                ),
+              ),
+            ),
+            const Divider(indent: 58, height: .5),
+            _row(
+              CupertinoIcons.nosign,
+              'Blocked contacts',
+              () => _open(
+                BlockedContactsScreen(
+                  contacts: widget.contacts,
+                  onChanged: widget.onContactsChanged,
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          'Preview profile',
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colors.onSurfaceVariant),
+      ),
+      const SectionLabel('More'),
+      SurfaceCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            _row(
+              CupertinoIcons.shield,
+              'Privacy & device',
+              () => _open(const PrivacyScreen()),
+            ),
+            const Divider(indent: 58, height: .5),
+            _row(
+              CupertinoIcons.question_circle,
+              'Help & feedback',
+              () => _open(const HelpScreen()),
+            ),
+          ],
         ),
-        const SizedBox(height: 40),
-        Text('Call ID', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 8),
-        Text(
-          'Your Call ID will appear here when account setup is available.',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colors.onSurfaceVariant),
+      ),
+      const SizedBox(height: 24),
+      TextButton(
+        key: const ValueKey('reset-preview'),
+        onPressed: () => _reset(context),
+        child: Text(
+          'Reset preview',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
         ),
-        const SizedBox(height: 24),
-        const Divider(),
-        ListTile(
-          key: const ValueKey('edit-profile'),
-          leading: const Icon(Icons.person_outline_rounded),
-          title: const Text('Edit profile'),
-          trailing: Icon(
-            Icons.chevron_right_rounded,
-            color: colors.onSurfaceVariant,
-          ),
-          onTap: onEditProfile,
-        ),
-        ListTile(
-          key: const ValueKey('appearance'),
-          leading: const Icon(Icons.contrast_rounded),
-          title: const Text('Appearance'),
-          subtitle: Text(_appearance),
-          trailing: Icon(
-            Icons.chevron_right_rounded,
-            color: colors.onSurfaceVariant,
-          ),
-          onTap: () => _chooseAppearance(context),
-        ),
-        const Divider(),
-        const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            key: const ValueKey('reset-preview'),
-            onPressed: () => _reset(context),
-            child: const Text('Reset preview'),
-          ),
-        ),
-      ],
-    );
-  }
+      ),
+      const SizedBox(height: 4),
+      Text(
+        'Connect 0.1.0 · Design preview',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    ],
+  );
 }

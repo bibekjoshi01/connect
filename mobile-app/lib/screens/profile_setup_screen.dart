@@ -38,20 +38,20 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     body: SafeArea(
       child: PageContent(
         children: [
-          const Align(alignment: Alignment.centerLeft, child: PreviewLabel()),
-          const SizedBox(height: 28),
+          const SizedBox(height: 12),
           Text(
             'Your username',
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 12),
-          const SupportingText('Choose a name for this preview.'),
+          const SupportingText('A familiar name for your conversations.'),
           const SizedBox(height: 32),
           Form(
             key: _formKey,
             child: TextFormField(
               key: const ValueKey('username-field'),
               controller: _name,
+              onChanged: (_) => setState(() {}),
               autocorrect: false,
               enableSuggestions: false,
               textCapitalization: TextCapitalization.none,

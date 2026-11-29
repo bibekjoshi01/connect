@@ -20,6 +20,15 @@ integration: welcome, local profile setup, calls, Call ID entry, call controls
 preview and appearance settings. It has no backend, credential, audio or calling
 integration; preview state resets on restart. This advances presentation only,
 without completing Stage 4 or Android authentication acceptance.
+On 2026-11-29 the reviewer requested completion of the mobile design without
+backend integration and supplied familiar Android phone UI references, then
+requested an iPhone-style revision including typography. The presentation preview
+now includes sample recents/contacts, search and filters,
+favorites, contact details and local management, iPhone-style tabs and circular
+keypad, bundled Inter typography, call-state scenarios, and settings/help/privacy
+pages. These are in-memory UI interactions only; no authentication, real calling, permissions or media work
+is introduced. See the [mobile README](../../mobile-app/README.md) for the screen inventory.
+
 Review Stage 2 before Stage 3; recovery, transfer, signaling, calling and media
 security remain outside this increment.
 

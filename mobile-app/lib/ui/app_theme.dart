@@ -1,8 +1,14 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 abstract final class AppTheme {
-  static const callColor = Color(0xFF19834C);
-
+  static const callColor = Color(0xFF34C759);
+  // SF is supplied by Apple's OS. Android bundles Inter; no Apple font is embedded.
+  static String get fontFamily => switch (defaultTargetPlatform) {
+    TargetPlatform.iOS || TargetPlatform.macOS => '.SF Pro Text',
+    _ => 'Inter',
+  };
   static ThemeData light() => _build(Brightness.light);
   static ThemeData dark() => _build(Brightness.dark);
 
@@ -10,108 +16,204 @@ abstract final class AppTheme {
     final dark = brightness == Brightness.dark;
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1668DC),
+          seedColor: const Color(0xFF007AFF),
           brightness: brightness,
         ).copyWith(
-          primary: dark ? const Color(0xFF8CB8FF) : const Color(0xFF1668DC),
-          onPrimary: dark ? const Color(0xFF002E6A) : Colors.white,
-          surface: dark ? const Color(0xFF101010) : Colors.white,
-          onSurface: dark ? const Color(0xFFF1F1F1) : const Color(0xFF181818),
+          primary: dark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
+          onPrimary: Colors.white,
+          surface: dark ? Colors.black : Colors.white,
+          onSurface: dark ? Colors.white : Colors.black,
           onSurfaceVariant: dark
-              ? const Color(0xFFA6A6A6)
-              : const Color(0xFF6A6A6A),
-          surfaceContainerLowest: dark
-              ? const Color(0xFF181818)
-              : const Color(0xFFF5F5F5),
-          surfaceContainerLow: dark
-              ? const Color(0xFF242424)
-              : const Color(0xFFF3F3F3),
+              ? const Color(0xFFA4A4AA)
+              : const Color(0xFF74747C),
+          surfaceContainerLow: dark ? const Color(0xFF1C1C1E) : Colors.white,
+          surfaceContainerHigh: dark
+              ? const Color(0xFF303033)
+              : const Color(0xFFF0F0F3),
+          surfaceContainerLowest: dark ? Colors.black : const Color(0xFFF2F2F7),
           outlineVariant: dark
-              ? const Color(0xFF303030)
-              : const Color(0xFFEAEAEA),
+              ? const Color(0xFF38383A)
+              : const Color(0xFFC6C6C8),
+          error: dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
         );
-    final base = ThemeData(useMaterial3: true, colorScheme: scheme);
-    return base.copyWith(
+    final text = TextTheme(
+      headlineLarge: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 32,
+        height: 1.18,
+        letterSpacing: -.9,
+        fontWeight: FontWeight.w700,
+      ),
+      headlineMedium: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 28,
+        height: 1.2,
+        letterSpacing: -.7,
+        fontWeight: FontWeight.w700,
+      ),
+      titleLarge: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 22,
+        letterSpacing: -.4,
+        fontWeight: FontWeight.w600,
+      ),
+      titleMedium: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 17,
+        letterSpacing: -.3,
+        fontWeight: FontWeight.w600,
+      ),
+      titleSmall: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 15,
+        letterSpacing: -.2,
+        fontWeight: FontWeight.w600,
+      ),
+      bodyLarge: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 17,
+        height: 1.35,
+        letterSpacing: -.35,
+      ),
+      bodyMedium: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 15,
+        height: 1.35,
+        letterSpacing: -.2,
+      ),
+      bodySmall: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 13,
+        height: 1.35,
+        letterSpacing: -.1,
+      ),
+      labelLarge: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 17,
+        letterSpacing: -.3,
+        fontWeight: FontWeight.w400,
+      ),
+      labelMedium: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 13,
+        letterSpacing: -.1,
+      ),
+      labelSmall: TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 12,
+        letterSpacing: 0,
+      ),
+    ).apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+    return ThemeData(
+      useMaterial3: true,
+      platform: TargetPlatform.iOS,
+      brightness: brightness,
+      fontFamily: fontFamily,
+      colorScheme: scheme,
+      textTheme: text,
       scaffoldBackgroundColor: scheme.surface,
-      textTheme: base.textTheme.copyWith(
-        headlineLarge: base.textTheme.headlineLarge?.copyWith(
-          fontSize: 38,
-          height: 1.18,
-          letterSpacing: -1,
-          fontWeight: FontWeight.w400,
+      cupertinoOverrideTheme: CupertinoThemeData(
+        brightness: brightness,
+        primaryColor: scheme.primary,
+        textTheme: CupertinoTextThemeData(
+          primaryColor: scheme.primary,
+          textStyle: text.bodyLarge!,
+          actionTextStyle: text.bodyLarge!.copyWith(color: scheme.primary),
+          actionSmallTextStyle: text.bodyMedium!.copyWith(
+            color: scheme.primary,
+          ),
+          navActionTextStyle: text.bodyLarge!.copyWith(color: scheme.primary),
+          tabLabelTextStyle: TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 10,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0,
+          ),
+          pickerTextStyle: text.titleLarge!,
+          dateTimePickerTextStyle: text.titleLarge!,
+          navTitleTextStyle: text.titleMedium!,
+          navLargeTitleTextStyle: text.headlineLarge!,
         ),
-        headlineMedium: base.textTheme.headlineMedium?.copyWith(
-          fontSize: 30,
-          height: 1.2,
-          letterSpacing: -0.5,
-          fontWeight: FontWeight.w400,
-        ),
-        titleLarge: base.textTheme.titleLarge?.copyWith(
-          fontSize: 21,
-          fontWeight: FontWeight.w500,
-        ),
-        bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.45),
-        bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.45),
       ),
       appBarTheme: AppBarTheme(
         backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
+        foregroundColor: scheme.primary,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: false,
-        titleSpacing: 24,
-        titleTextStyle: base.textTheme.titleLarge?.copyWith(
-          color: scheme.onSurface,
-          fontSize: 20,
-          fontWeight: FontWeight.w400,
-        ),
+        centerTitle: true,
+        toolbarHeight: 44,
+        titleTextStyle: text.titleMedium,
+        iconTheme: IconThemeData(color: scheme.primary, size: 24),
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        },
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 52),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-          shape: const StadiumBorder(),
-        ),
-      ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: callColor,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
-        ),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 72,
-        backgroundColor: scheme.surface,
-        indicatorColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            size: 24,
-            color: states.contains(WidgetState.selected)
-                ? scheme.primary
-                : scheme.onSurfaceVariant,
+          minimumSize: const Size(44, 50),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            color: states.contains(WidgetState.selected)
-                ? scheme.primary
-                : scheme.onSurfaceVariant,
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
+          textStyle: TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
-      listTileTheme: const ListTileThemeData(
-        contentPadding: EdgeInsets.symmetric(horizontal: 0, vertical: 6),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          textStyle: TextStyle(fontFamily: fontFamily, fontSize: 17),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        titleTextStyle: text.bodyLarge,
+        subtitleTextStyle: text.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+        minVerticalPadding: 10,
+        minLeadingWidth: 30,
+        horizontalTitleGap: 12,
       ),
       dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant,
-        thickness: 0.5,
+        color: scheme.outlineVariant.withValues(alpha: .65),
+        thickness: .5,
+        space: .5,
+      ),
+      inputDecorationTheme: const InputDecorationTheme(
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+      ),
+      splashFactory: NoSplash.splashFactory,
+      popupMenuTheme: PopupMenuThemeData(
+        color: scheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: text.bodyLarge,
+        elevation: 6,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: scheme.onSurface,
+        contentTextStyle: text.bodyMedium?.copyWith(color: scheme.surface),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      dialogTheme: DialogThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        titleTextStyle: text.titleMedium,
+        contentTextStyle: text.bodyMedium,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLowest,
+        modalBackgroundColor: scheme.surfaceContainerLowest,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
       ),
     );
   }
