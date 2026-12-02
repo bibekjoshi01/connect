@@ -20,6 +20,9 @@ separate transition; no existing database is automatically reset. The reviewer
 also directed always-enabled auth: account routes are unconditional, the old
 toggle has no effect, and the API requires HTTPS/TLS files at startup. Android session
 persistence/UI integration is not implemented and requires backend review first.
+The reviewer subsequently requested manual setup and deferred Docker: backend
+run/migration/test commands connect directly to manually managed PostgreSQL,
+and CI uses the host PostgreSQL service without container tooling.
 
 On 2026-11-19 the reviewer authorized a minimal Flutter UI/UX preview ahead of
 integration: welcome, local profile setup, calls, Call ID entry, call controls

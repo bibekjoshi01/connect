@@ -13,8 +13,8 @@ Go language floor: 1.26.0. The module toolchain directive and CI pin patched Go
 1.26.11. The preinstalled system Go is 1.26.2; validation uses the downloaded
 1.26.11 toolchain in the ignored project cache. Stage 1 pins pgx v5.11.0 and Goose
 v3.29.0; transitive versions/checksums are committed in `go.mod` and `go.sum`.
-Stage 2 additionally pins go-webauthn/webauthn v0.18.2 and its resolved graph;
-backend builds and tests pass under the same Go 1.26.11 toolchain.
+Password authentication uses pinned `golang.org/x/crypto` v0.58.0 and
+`golang.org/x/text` v0.43.0. The WebAuthn dependency has been removed.
 Check upstream release/security notes before each toolchain update:
 https://go.dev/doc/devel/release
 
@@ -32,17 +32,16 @@ The system JDK remains 25; JDK 21 and the Android SDK/NDK/emulator are now insta
 under ignored `.tools/` for local build/preview validation. They are not globally
 installed or added to shell startup files.
 
-Docker Engine plus Compose v2+; Python >=3.10 for local secret generation and
-TURN smoke tests; Git; Bash; curl for the manual HTTP smoke check. Android Studio
-or its command-line SDK tools are needed for APK builds. Follow the official
-setup and review Android licenses yourself:
+Manually installed PostgreSQL (native tests cover major version 16), Python
+>=3.10 for the shared environment launcher, Git, Bash and curl. PostgreSQL roles,
+databases and server lifecycle are managed manually; see
+[setup](../../infrastructure/README.md). Docker is deferred and not a prerequisite.
+Android Studio or command-line SDK tools are needed for APK builds:
 https://docs.flutter.dev/platform-integration/android/setup
 
-Container images are pinned by multi-platform digest in Compose. The tags
-identify the tested bootstrap versions, not an assertion that they are the latest
-security releases. Review patch updates and advisories before broader use. Redis
-is optional; review its selected version's license before any commercial service
-deployment. No production dependency/licensing approval is implied by Stage 0.
+CI starts the host PostgreSQL service on the Ubuntu 24.04 runner and creates a
+CI-only role/database with a runtime-generated password. The runner documents its
+[native PostgreSQL availability](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#postgresql).
 
 GitHub Actions are pinned by commit SHA. GitHub execution requires pushing this
 repository to an approved remote; no remote is configured by Stage 0.

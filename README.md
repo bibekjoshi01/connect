@@ -13,14 +13,14 @@ app has a local UI preview; account integration and calling are still pending.
 mobile-app/       Flutter UI and Kotlin Android host
 backend/          Go API, database migrations and backend tests
 native-engine/    Portable C++ engine foundation
-infrastructure/   Local PostgreSQL, Redis and TURN services
+infrastructure/   Manual database setup and future TURN reference
 contracts/        Shared API definitions for backend and mobile
 docs/            Architecture, setup and development guides
 ```
 
 ## Requirements
 
-- **Backend:** Go 1.26.11, Python 3.10+, Docker with Compose v2 and Make.
+- **Backend:** Go 1.26.11, Python 3.10+, manually installed PostgreSQL and Make.
 - **Mobile:** Flutter 3.47.8, JDK 21, Android SDK and a device or emulator.
 - **Native engine:** C++20 compiler and CMake.
 
@@ -30,12 +30,11 @@ See [toolchain setup](docs/development/toolchains.md) for details.
 
 Run these commands from the repository root.
 
-**Start the backend:**
+**Start the backend:** install/start PostgreSQL and configure `.env` using the
+[manual setup](infrastructure/README.md). On first setup run `make env` and
+`make backend-migrate`. Then start the API:
 
 ```bash
-make env infra-up
-make backend-migrate
-# Configure DATABASE_URL and TLS paths in .env once before starting the API.
 make backend-run
 ```
 
@@ -56,9 +55,9 @@ Preview data resets on app restart; no account or call is created.
 To build a debug APK, use `make mobile-apk`. The APK is written to
 `mobile-app/build/app/outputs/flutter-apk/app-debug.apk`.
 
-Stop the backend with `Ctrl+C`, then run `make infra-down` to stop local services.
+Stop the backend with `Ctrl+C`. Manage PostgreSQL with your system service manager.
 The generated root `.env` contains local credentials and must stay out of Git.
-[.env.example](.env.example) separates backend and infrastructure settings.
+[.env.example](.env.example) contains backend settings and the optional test database URL.
 No separate backend/mobile `.env` is currently loaded; the mobile preview needs
 no environment configuration. `make env` preserves existing files, so apply
 new template settings to an existing `.env` manually.
@@ -71,4 +70,5 @@ make mobile-check
 make native-test
 ```
 
-Each component has its own README and Makefile. Run `make help` for more commands.
+Buildable components have their own README and Makefile. Database tests require
+an empty local `connect_test` database configured as `TEST_DATABASE_URL`. Run `make help` for more commands.

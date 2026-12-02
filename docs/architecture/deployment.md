@@ -37,29 +37,27 @@ Reference: [Flutter Android release guide](https://docs.flutter.dev/deployment/a
 
 ## Backend and infrastructure release flow — proposal
 
-Build only the Go module into a Linux executable and a minimal runtime container.
+Build only the Go module into a host executable. Containerization is deferred
+at the reviewer's request; current commands use manually managed PostgreSQL.
 Deploy it on separately approved server infrastructure behind HTTPS/WSS ingress.
-When containerized, configure the API's internal listening address explicitly;
-its current loopback default is for host development.
+Configure the API listening address explicitly for the approved host; the current
+loopback default is for host development.
 
 Keep PostgreSQL, optional Redis and operational endpoints on private networks;
 supply runtime secrets through the approved server configuration mechanism.
 Define migrations, readiness checks, backups, monitoring and rollback procedures
-before staging. The current Compose file is a local fixture, contains no API
-service, and must not be published as a production stack.
+before staging. No Compose files or container workflow are currently provided.
 
 coturn needs a separately configured reachable address and UDP relay ports.
 It may share an initial approved host or run on another host, subject to capacity,
 network and security review. An ordinary HTTP reverse proxy does not provide UDP
-TURN relay connectivity. The current container-local TURN fixture is insufficient
-for physical-device or public NAT traversal tests.
+TURN relay connectivity. The retained TURN configuration reference does not
+establish physical-device or public NAT traversal acceptance.
 
 The intended control path is phone → HTTPS/WSS ingress → Go API → private storage.
 The intended media path is encrypted phone-to-phone UDP, or encrypted packets
 through TURN. The Go API does not process plaintext audio. These are future
 capabilities, not Stage 0 behavior.
-
-Reference: [Docker environment-specific production configuration](https://docs.docker.com/compose/how-tos/production/).
 
 ## Independent updates
 

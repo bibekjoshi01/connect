@@ -24,12 +24,13 @@ Or from the repository root:
 make backend-check backend-integration backend-security
 ```
 
-`integration` uses its own disposable PostgreSQL Docker stack and real verified
-HTTPS requests, including a built-API process test. It creates temporary test
-credentials, exercises concurrent login/recovery and migration guards, then
-removes only the test stack. It does not require the development `.env` or modify
-its database. Keep Docker Engine/Compose v2 running. The pinned vulnerability
-scanner needs network access.
+`integration` connects directly to a manually created, empty local PostgreSQL
+`connect_test` database using `TEST_DATABASE_URL` from `.env` or process environment.
+It runs real verified HTTPS and built-process tests. It refuses the application
+database, preexisting schema objects and concurrent runs. After success it removes
+only its own schema/history; a failed run leaves fixtures for inspection.
+See [manual database setup](../infrastructure/README.md). The vulnerability scanner
+needs network access. No container runtime is used.
 
 For one behavior at a time, select a Go test/subtest with `TEST_RUN`, for example:
 
@@ -50,7 +51,7 @@ make backend-run
 
 Both use the same loader and explicit `DATABASE_URL`, TLS paths, pool settings
 and deadlines. Process environment overrides `.env`. The API does not derive or
-change the database URL based on `APP_ENV`, listener or Compose variables.
+change the database URL based on `APP_ENV` or listener.
 `APP_ENV` selects the environment and `API_LISTEN_ADDR` selects the listener;
 credentials and certificates must be valid for the database/host you use.
 Production and remote databases require verified TLS; existing security checks
@@ -62,18 +63,20 @@ must trust the certificate's CA and matching host/IP. Migrations only need the
 database settings. The Go executable itself reads process environment; the Make
 launcher loads `.env` for you. No separate `backend/.env` or mobile `.env` is used.
 
-For the optional local Compose database, one-time setup is:
+Install/start PostgreSQL manually, create your application database, and set
+`DATABASE_URL` and the API TLS paths in `.env`. One-time project initialization is:
 
 ```bash
-make env infra-up
+make env
 make backend-migrate
 ```
 
-`make env` generates private local passwords and preserves an existing `.env`.
-Compose reads `POSTGRES_*`; the API reads `DATABASE_URL`. Keep their credentials
-consistent when using that database. Redis/TURN are optional and unused by auth.
-Mobile/native code does not consume these settings. Configure certificates once
-before API startup; they are not generated here. No services are deployed.
+`make env` copies the example with private permissions only when `.env` is absent.
+It does not generate database passwords or start services. Existing files are
+preserved. [Manual PostgreSQL setup](../infrastructure/README.md) covers creating
+roles/databases and the optional `connect_test` database. TLS files must be supplied
+before API startup. Redis/TURN are not auth dependencies; mobile/native code does
+not consume these settings. No deployment is included.
 
 The only migration is `migrations/00001_auth_accounts.sql`: a fresh-database
 baseline that creates the `connect` schema, accounts, sessions, recovery codes,

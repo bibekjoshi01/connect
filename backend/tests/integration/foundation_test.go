@@ -22,8 +22,24 @@ import (
 func TestPostgresFoundation(t *testing.T) {
 	raw := os.Getenv("TEST_DATABASE_URL")
 	u, err := url.Parse(raw)
-	if err != nil || u == nil || u.Path != "/connect_stage1_test" {
-		t.Fatal("Use make api-integration with the dedicated connect_stage1_test database")
+	if err != nil || u == nil || u.Path != "/connect_test" || (u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") {
+		t.Fatal("Use make backend-integration with a dedicated local connect_test database")
+	}
+	if regular := os.Getenv("DATABASE_URL"); regular != "" {
+		app, err := url.Parse(regular)
+		if err != nil {
+			t.Fatal("application database URL is invalid; no details printed")
+		}
+		testPort, appPort := u.Port(), app.Port()
+		if testPort == "" {
+			testPort = "5432"
+		}
+		if appPort == "" {
+			appPort = "5432"
+		}
+		if app.Path == u.Path && appPort == testPort && (app.Hostname() == "localhost" || app.Hostname() == "127.0.0.1" || app.Hostname() == "::1") {
+			t.Fatal("integration database must differ from the application database")
+		}
 	}
 	cfg, err := config.Load(func(key string) string {
 		if key == "DATABASE_URL" {
@@ -46,6 +62,33 @@ func TestPostgresFoundation(t *testing.T) {
 	defer cancel()
 	if err := database.WaitAvailable(ctx, db, cfg.DBConnectTimeout); err != nil {
 		t.Fatal(err)
+	}
+	// Keep a session lock until this run finishes so two manual test invocations
+	// cannot concurrently claim or clean the same database.
+	guard, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal("reserve test database ownership")
+	}
+	defer guard.Close()
+	var exclusive bool
+	if err := guard.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(6302212099)`).Scan(&exclusive); err != nil || !exclusive {
+		t.Fatal("another integration run owns this test database")
+	}
+	defer guard.ExecContext(ctx, `SELECT pg_advisory_unlock(6302212099)`)
+	// The integration fixture must never claim an existing application schema.
+	// All mutations below are confined to this explicitly named, empty test DB.
+	var occupied bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+    ) OR EXISTS (
+      SELECT 1 FROM pg_namespace WHERE nspname <> 'public'
+      AND nspname <> 'information_schema' AND nspname !~ '^pg_'
+    )`).Scan(&occupied); err != nil {
+		t.Fatal("could not verify empty test database")
+	}
+	if occupied {
+		t.Fatal("connect_test must be empty; existing objects were not changed")
 	}
 	if db.Stats().MaxOpenConnections != cfg.DBMaxOpen {
 		t.Fatal("pool was not bounded")
@@ -199,6 +242,17 @@ func TestPostgresFoundation(t *testing.T) {
 	}
 	t.Run("built account process", func(t *testing.T) { testAccountProcess(t) })
 	t.Run("account backend", func(t *testing.T) { testAccounts(t, db) })
+	// Only successful runs clean up the objects this test created. Failed runs
+	// retain their fixtures for inspection; never reset an existing schema.
+	if !t.Failed() {
+		resetAccounts(t, db)
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatal("clean up test schema", err)
+		}
+		if _, err := db.ExecContext(ctx, `DROP TABLE public.goose_db_version`); err != nil {
+			t.Fatal("clean up test migration history")
+		}
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +277,7 @@ func TestStartupDeadline(t *testing.T) {
 	defer listener.Close()
 	cfg, err := config.Load(func(key string) string {
 		if key == "DATABASE_URL" {
-			return "postgres://local:unused@" + listener.Addr().String() + "/connect_stage1_test?sslmode=disable"
+			return "postgres://local:unused@" + listener.Addr().String() + "/connect_test?sslmode=disable"
 		}
 		return ""
 	})

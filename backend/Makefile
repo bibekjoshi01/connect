@@ -7,11 +7,11 @@ export GOCACHE := $(ROOT_DIR)/.cache/go-build
 export GOMODCACHE := $(ROOT_DIR)/.cache/go-mod
 export CONNECT_API_TEST_BINARY := $(BUILD_DIR)/connect-api
 
-.PHONY: help run build test lint check format migrate integration security
+.PHONY: help env run build test lint check format migrate integration security
 
 help:
 	@echo 'Backend only: make build, test, lint, check, run, migrate [ARGS=up|down|status], integration, security.'
-	@echo 'Integration uses its own disposable PostgreSQL; no root .env, Flutter or native library required.'
+	@echo 'Integration requires an empty, manually created connect_test database in TEST_DATABASE_URL.'
 
 build:
 	mkdir -p "$(BUILD_DIR)"
@@ -30,6 +30,9 @@ check: lint test build
 
 format:
 	gofmt -w .
+
+env:
+	python3 scripts/dev.py env
 
 run:
 	python3 scripts/dev.py run

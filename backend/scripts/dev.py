@@ -2,17 +2,15 @@
 """Go commands with shared environment loading; never print credentials."""
 
 import os
-import secrets
 from pathlib import Path
-import subprocess
 import sys
-from urllib.parse import quote
+from urllib.parse import urlsplit
 
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent
 
 
-def load_environment():
+def load_environment(required="DATABASE_URL"):
     env = dict(os.environ)
     path = ROOT / ".env"
     if path.is_file():
@@ -23,59 +21,71 @@ def load_environment():
             if not separator:
                 raise SystemExit(".env must contain simple KEY=value entries.")
             key = key.strip()
-            if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL") or key.startswith(("DB_", "API_TLS_")):
+            if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL", "TEST_DATABASE_URL") or key.startswith(("DB_", "API_TLS_")):
                 env.setdefault(key, value.strip())
-    if not env.get("DATABASE_URL"):
-        raise SystemExit("Set DATABASE_URL in .env or the process environment.")
+    if not env.get(required):
+        raise SystemExit(f"Set {required} in .env or the process environment.")
     env.setdefault("APP_ENV", "development")
     return env
 
 
-def database_url(values, port, database):
-    user = quote(values["POSTGRES_USER"], safe="")
-    password = quote(values["POSTGRES_PASSWORD"], safe="")
-    return f"postgres://{user}:{password}@127.0.0.1:{port}/{quote(database, safe='')}?sslmode=disable"
+def initialize_environment():
+    path = ROOT / ".env"
+    if path.exists():
+        print("Preserved existing .env.")
+        return
+    with open(path, "x", opener=lambda p, f: os.open(p, f, 0o600)) as output:
+        output.write((ROOT / ".env.example").read_text())
+    print("Created .env; configure your PostgreSQL URL and TLS paths.")
 
 
-def local_port(raw, name):
+def database_target(raw):
     try:
-        port = int(raw)
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ("postgres", "postgresql") or not parsed.hostname or not parsed.username:
+            raise ValueError
+        host = parsed.hostname.lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
+            host = "loopback"
+        return host, parsed.port or 5432, parsed.path
     except ValueError:
-        raise SystemExit(f"{name} must be a valid port.") from None
-    if not 1 <= port <= 65535:
-        raise SystemExit(f"{name} must be a valid port.")
-    return port
+        raise SystemExit("Database URL is invalid; no connection details printed.") from None
+
+
+def integration_environment():
+    env = load_environment("TEST_DATABASE_URL")
+    target = database_target(env["TEST_DATABASE_URL"])
+    if target[0] != "loopback" or target[2] != "/connect_test":
+        raise SystemExit("TEST_DATABASE_URL must name a local connect_test database.")
+    if env.get("DATABASE_URL") and database_target(env["DATABASE_URL"]) == target:
+        raise SystemExit("TEST_DATABASE_URL must use a different database from DATABASE_URL.")
+    env["APP_ENV"] = "test"
+    return env
 
 
 def main():
+    usage = "Usage: dev.py env|run|migrate up|down|status|integration"
     if len(sys.argv) < 2:
-        raise SystemExit("Usage: dev.py run|migrate up|down|status|integration")
+        raise SystemExit(usage)
     action = sys.argv[1]
-    if action not in ("run", "migrate", "integration"):
-        raise SystemExit("Unsupported local backend command.")
+    if action not in ("env", "run", "migrate", "integration"):
+        raise SystemExit(usage)
     if action == "migrate" and sys.argv[2:] not in (["up"], ["down"], ["status"]):
-        raise SystemExit("Usage: dev.py migrate up|down|status")
+        raise SystemExit(usage)
+    if action != "migrate" and len(sys.argv) != 2:
+        raise SystemExit(usage)
+    if action == "env":
+        initialize_environment()
+        return
     if action == "integration":
-        # Test credentials and storage are independent of development services.
-        env = dict(os.environ)
-        values = {"POSTGRES_USER": "connect_test", "POSTGRES_PASSWORD": secrets.token_hex(32)}
-        env.update(values)
-        port = local_port(env.get("TEST_POSTGRES_PORT", "15432"), "TEST_POSTGRES_PORT")
-        env["TEST_POSTGRES_PORT"] = str(port)
-        compose = ["docker", "compose", "--env-file", os.devnull, "-f", str(BACKEND / "tests/integration/compose.yaml")]
-        env["TEST_DATABASE_URL"] = database_url(values, port, "connect_stage1_test")
-        try:
-            subprocess.run(compose + ["up", "-d", "--wait"], check=True, cwd=ROOT, env=env)
-            test_args = ["go", "test", "-tags=integration", "-race", "-count=1", "-timeout=90s"]
-            if env.get("TEST_RUN"):
-                test_args += ["-run", env["TEST_RUN"]]
-            result = subprocess.run(test_args + ["./tests/integration"], cwd=BACKEND, env=env)
-        finally:
-            # Only the dedicated test stack is removed, never connect-dev data.
-            subprocess.run(compose + ["down", "--volumes"], check=True, cwd=ROOT, env=env)
-        raise SystemExit(result.returncode)
-    env = load_environment()
-    args = ["go", "run", "./cmd/api"] if action == "run" else ["go", "run", "./cmd/migrate", sys.argv[2]]
+        env = integration_environment()
+        args = ["go", "test", "-tags=integration", "-race", "-count=1", "-timeout=90s"]
+        if env.get("TEST_RUN"):
+            args += ["-run", env["TEST_RUN"]]
+        args += ["./tests/integration"]
+    else:
+        env = load_environment()
+        args = ["go", "run", "./cmd/api"] if action == "run" else ["go", "run", "./cmd/migrate", sys.argv[2]]
     os.chdir(BACKEND)
     os.execvpe("go", args, env)
 

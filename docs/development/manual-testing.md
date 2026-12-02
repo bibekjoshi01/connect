@@ -5,12 +5,13 @@ Unchecked items have not been manually verified in this review. The existing
 runtime includes the Stage 2 backend and a presentation-only mobile preview. Backend account
 cases are now covered by synthetic HTTPS/PostgreSQL integration tests; their
 manual checkboxes remain unexecuted. Android account cases remain future work.
-See the [backend README](../../backend/README.md) for opt-in v2 authentication/TLS settings.
+See the [backend README](../../backend/README.md) for v2 authentication/TLS settings.
 Earlier WebAuthn acceptance items are superseded by the current password design.
 
 ## Prerequisites and automated baseline
 
-- [ ] Docker Engine and Compose v2 are running; Go 1.26.11 is available.
+- [ ] Go 1.26.11 and Python 3.10+ are available. PostgreSQL is installed/started
+  manually, with application and separate empty `connect_test` databases configured.
 - [ ] For mobile checks, Flutter 3.47.8, JDK 21 and the Android SDK/device are
   configured using [toolchains.md](toolchains.md) and [stage-1.md](stage-1.md).
   A project-local Flutter SDK is available in ignored `.tools/flutter`.
@@ -24,17 +25,18 @@ make backend-integration
 ```
 
 Use `CLANG_FORMAT=clang-format` if the pinned formatter is installed on PATH
-instead. The integration target uses its own disposable database; do not point
-it at development or unrelated databases. Local HTTP tests need permission to
+instead. The integration target requires a manually created empty local `connect_test`
+database in `TEST_DATABASE_URL`; it must differ from the application database. Local HTTP tests need permission to
 bind loopback ports. A blocked tool or skipped suite is not a passing check.
 
 ## Backend startup and dependency checks
 
-Start the project's development database, apply migrations, and run the API:
+Start PostgreSQL manually and configure `.env` using the
+[database setup guide](../../infrastructure/README.md). Apply migrations and run the API:
 
 ```bash
 make env
-make infra-up
+# Configure DATABASE_URL and TLS paths in .env.
 make api-migrate
 make api-migrate ARGS=status
 # Set API_TLS_CERT_FILE and API_TLS_KEY_FILE in .env before starting the API.
@@ -66,10 +68,10 @@ curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/v2/me
   old `AUTH_ENABLED=false` cannot disable account routes or permit HTTP startup.
 - [ ] Applying migrations again succeeds; status remains version 1.
 
-For the database outage test, stop only this project's development PostgreSQL:
+For the database outage test, use a disposable native PostgreSQL instance and
+stop it manually with its service manager, then check:
 
 ```bash
-docker compose --env-file .env -f infrastructure/compose/compose.yaml stop postgres
 curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/healthz
 curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 ```
@@ -77,10 +79,9 @@ curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 - [ ] Liveness stays 200; readiness returns 503 with the generic unavailable
   response, without a database URL or driver error.
 
-Restore the database even if an outage assertion fails:
+Restart that native PostgreSQL instance manually even if an assertion fails:
 
 ```bash
-make infra-up
 curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 ```
 
@@ -90,8 +91,8 @@ curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 
 Do not manually roll back a database containing data you want to retain.
 Rollback/reapply and concurrent migrations belong in `make backend-integration`'s
-isolated stack. Stop development services with `make infra-down` after testing;
-omit `--volumes` to preserve development data.
+dedicated empty native test database. PostgreSQL lifecycle is managed manually;
+project commands do not create, stop or delete its server.
 
 ## Android UI preview — no integration
 

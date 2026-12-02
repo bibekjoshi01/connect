@@ -28,6 +28,12 @@ for local and production. `make backend-run` now loads an explicit `DATABASE_URL
 from root `.env` or process environment, without deriving it from Compose settings.
 Production database TLS validation and mandatory API HTTPS remain unchanged.
 
+The reviewer then directed removal of backend Docker setup in favor of manual
+services. Compose manifests/bootstrap and container CI are removed. Runtime
+configuration needs only `DATABASE_URL` and TLS files; tests use a separate local,
+empty `connect_test` database via `TEST_DATABASE_URL`. PostgreSQL data/server
+lifecycle is managed manually. Existing auth/transport policy is unchanged.
+
 ## Contract
 
 `contracts/rest/accounts-v2.openapi.yaml` is authoritative. All account routes
@@ -222,6 +228,24 @@ passed. The rewritten ignored `.env` preserves existing credentials, has mode
 0600, and matches the concise example's keys. TLS paths that were absent remain
 empty and must be supplied before API startup. Production database TLS policy
 is unchanged; a development plaintext URL is not production configuration.
+
+### Manual PostgreSQL validation — 2026-12-02
+
+`make backend-check` passed, including eight Python launcher/configuration tests,
+race-enabled Go tests and builds. `make backend-integration` passed against a
+temporary native PostgreSQL 16.9 cluster with generated credentials; no Docker
+command was used. The native cluster and its private files were removed afterward.
+The suite checks local/dedicated database selection, empty-schema ownership,
+exclusive test access, migration safety and the existing real HTTPS auth flows.
+Successful tests clean their own schema/history; failed tests retain fixtures.
+
+Workflow YAML, shell syntax and embedded CI Python parsed successfully. CI now
+starts host PostgreSQL and generates a CI-only role/password/database; its remote
+execution was not performed here. Removed Compose/bootstrap commands and current
+documentation links were checked. `make env` preserves an existing private file.
+The private development URL's former local port 55432 was updated to native port
+5432, preserving its username/password/database and TLS settings; unused service
+variables were removed. No existing database, container or volume was altered.
 
 References: [NIST passwords](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/),
 [NIST recovery](https://pages.nist.gov/800-63-4/sp800-63b.html),

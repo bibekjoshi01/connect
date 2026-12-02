@@ -1,5 +1,11 @@
 # ADR 0001 — Stage 0 foundation
 
+> Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
+> integration tests now use manually managed PostgreSQL; Compose files and
+> infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).
+> Earlier container-related decisions and results below are historical.
+
+
 Status: accepted for the bootstrap following Stage 0 review and authorization to
 begin Stage 1. Release identifiers and security-specific proposals remain separate
 review decisions.

@@ -18,7 +18,7 @@ connect/
 │   ├── internal/observability/
 │   ├── migrations/
 │   ├── scripts/dev.py
-│   ├── tests/integration/           Includes disposable PostgreSQL Compose
+│   ├── tests/integration/           Uses a manually created empty PostgreSQL test DB
 │   ├── go.mod
 │   ├── go.sum
 │   ├── Makefile
@@ -35,11 +35,8 @@ connect/
 ├── contracts/                       Shared versioned API definitions
 │   ├── rest/
 │   └── README.md
-├── infrastructure/                  Independent dependency service configuration
-│   ├── compose/compose.yaml
+├── infrastructure/                  Manual PostgreSQL setup and future TURN reference
 │   ├── coturn/
-│   ├── scripts/
-│   ├── Makefile
 │   └── README.md
 ├── docs/                            Architecture, decisions and stage records
 ├── .github/workflows/validate.yml

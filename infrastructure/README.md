@@ -1,48 +1,52 @@
-# Local infrastructure
+# Manual PostgreSQL setup
 
-This independent folder owns local dependency services: PostgreSQL, optional
-Redis and coturn. The backend uses PostgreSQL; future mobile/native calling will
-contact TURN over the network. Service configuration stays separate from app and
-backend application source. Docker Engine with Compose v2 and Python 3.10+ are required.
+Install and start PostgreSQL yourself using your system's service manager.
+The backend requires a running PostgreSQL server and its connection URL.
+No container tooling or infrastructure Make commands are required.
 
-- `compose/compose.yaml`: PostgreSQL by default; optional Redis and coturn profiles.
-- `coturn/`: local TURN configuration template and its limits.
-- `scripts/`: private environment generation and service smoke checks.
-- `Makefile`: independent service lifecycle commands.
+Connect with `psql` as your PostgreSQL administrator. For a new application
+role/database, run these once (use existing ones if already configured):
 
-From this folder:
-
-```bash
-make env
-make config
-make up
-make check
-make down
+```sql
+CREATE ROLE connect LOGIN;
+\password connect
+CREATE DATABASE connect OWNER connect;
 ```
 
-The root [.env.example](../.env.example) separates backend settings from
-PostgreSQL and optional-service credentials. There is no `infrastructure/.env`;
-Compose is explicitly given the shared root file. It reads `POSTGRES_*`; the API
-reads an explicit `DATABASE_URL` from the same file in every environment. Keep
-these credentials consistent when using the local Compose database.
+`\password` prompts for the password without putting it in a command argument.
+Set `DATABASE_URL` in the root `.env` using that role, password, host, port and
+database name. URL-encode reserved characters in the username/password. Native
+PostgreSQL normally listens on port 5432; use your actual server's port.
+Non-production loopback connections may use `sslmode=disable`; production and
+remote connections require `sslmode=verify-full` with a trusted matching server.
 
-`make env` creates the ignored root `.env` only if missing and renders a local
-TURN fixture under `../.build/coturn/`. It preserves existing local configuration.
-`make down` stops this development stack while preserving its database volume.
-
-Optional Redis and coturn checks:
+Configure the API TLS certificate/key paths, then from the repository root:
 
 ```bash
-make up-cache up-turn
-make check-cache check-turn
+make backend-migrate
+make backend-run
 ```
 
-PostgreSQL binds to loopback port 55432 by default. Redis remains unconnected to
-the API. coturn tests prove container-local interoperability only. These are local
-development fixtures, not a production stack or proof of phone NAT traversal.
-No paid service, hosting or deployment is provisioned.
+## Integration test database
 
-The backend's disposable integration database belongs to
-`../backend/tests/integration/compose.yaml` and is managed by `make integration`
-in `../backend/`. It uses its own credentials/storage and does not modify this
-stack. Build/run the API separately; this Compose file contains no API service.
+Integration tests require their own **empty** local database. As an administrator:
+
+```sql
+CREATE ROLE connect_test LOGIN;
+\password connect_test
+CREATE DATABASE connect_test OWNER connect_test;
+```
+
+Set `TEST_DATABASE_URL` in the ignored root `.env` to that database's connection
+URL, then run `make backend-integration`. Its name must be `connect_test`, its
+host must be loopback, and it must differ from `DATABASE_URL`. Tests refuse an
+existing schema or a concurrent test run. Successful runs remove their own schema
+and migration history, leaving the manually created database available for reuse.
+Failed runs retain fixtures for inspection; use a fresh empty test database for
+another run. No command creates, stops or deletes your PostgreSQL server.
+
+## Other services
+
+Redis and TURN are not required by backend authentication. The retained coturn
+reference belongs to a later media stage. Docker setup is deferred; no Compose
+files, service bootstrap scripts or container-based CI remain.

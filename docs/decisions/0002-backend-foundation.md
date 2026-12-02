@@ -1,5 +1,11 @@
 # ADR 0002 — Stage 1 backend foundation
 
+> Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
+> integration tests now use manually managed PostgreSQL; Compose files and
+> infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).
+> Earlier container-related decisions and results below are historical.
+
+
 > Runtime configuration update, 2026-12-02: `make backend-run` now loads the same
 > explicit `DATABASE_URL` in development and production. Deriving an application
 > URL from Compose variables is retired; only isolated integration fixtures build

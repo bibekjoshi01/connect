@@ -25,18 +25,19 @@ for account authentication only; media security remains separately gated.
   migration creates the schema, password accounts, sessions, recovery codes and
   bounded shared throttle buckets on a fresh database. Earlier migration histories
   require a separate reviewed transition; existing data is not automatically reset.
-- Redis: optional local Compose profile. Its production use must be justified
-  (e.g. bounded ephemeral coordination/rate limiting); it cannot be the source of
-  truth for device revocation. Not connected to the API yet.
-- coturn: standard STUN/TURN, isolated local configuration only. No custom relay.
+  PostgreSQL is installed/started manually and selected through `DATABASE_URL`.
+- Redis: deferred and not connected to the API. Its later use must be justified;
+  it cannot be the source of truth for device revocation.
+- coturn: retained configuration reference for later STUN/TURN work. No current
+  service bootstrap or custom relay.
 - FCM and HTTPS/WSS ingress: deferred until their stages. Caddy versus Nginx is
   undecided; Stage 0 HTTP is loopback development only.
 
 ## Repository components
 
 The independent source projects are `mobile-app/`, `backend/` and `native-engine/`.
-Shared API definitions live in top-level `contracts/`; independently managed
-service configuration lives in top-level `infrastructure/`. Mobile and backend
+Shared API definitions live in top-level `contracts/`; manual service setup
+guidance and future network references live in top-level `infrastructure/`. Mobile and backend
 follow the same versioned API definitions. Each buildable component owns its
 Makefile and README; the root coordinates them. See the
 [component layout decision](../decisions/0003-component-layout.md) for ownership

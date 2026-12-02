@@ -25,7 +25,26 @@ jobs:
           go-version: '1.26.11'
           cache: false # The Makefile uses project-local Go caches.
       - run: make -C backend check
+      - name: Prepare native PostgreSQL test database
+        run: |
+          sudo systemctl start postgresql.service
+          python3 - <<'PYTHON'
+          import os
+          import secrets
+          import subprocess
+          password = secrets.token_hex(32)
+          print("::add-mask::" + password, flush=True)
+          sql = "CREATE ROLE connect_test LOGIN PASSWORD '" + password + "';\nCREATE DATABASE connect_test OWNER connect_test;\n"
+          subprocess.run(["sudo", "-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1"], input=sql, text=True, check=True)
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write("TEST_DATABASE_URL=postgres://connect_test:" + password + "@127.0.0.1:5432/connect_test?sslmode=disable\n")
+          PYTHON
       - run: make -C backend integration
+      - name: Remove CI-only PostgreSQL test database
+        if: always()
+        run: |
+          sudo -u postgres dropdb --if-exists --force connect_test
+          sudo -u postgres dropuser --if-exists connect_test
       - run: make -C backend security
 
   native:
@@ -64,15 +83,3 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DBUILD_TESTING=OFF
           cmake --build .build/native-engine-android --parallel
-
-  infrastructure:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: make -C infrastructure env config up-cache up-turn check-cache check-turn
-      - name: Stop local services and delete CI-only data
-        if: always()
-        run: docker compose --env-file .env -f infrastructure/compose/compose.yaml --profile cache --profile turn down --volumes

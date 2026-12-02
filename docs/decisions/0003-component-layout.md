@@ -1,5 +1,11 @@
 # 0003 — Independent components and shared boundaries
 
+> Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
+> integration tests now use manually managed PostgreSQL; Compose files and
+> infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).
+> Earlier container-related decisions and results below are historical.
+
+
 Date: 2026-11-18. Accepted through the reviewer's request for independent,
 accessible components and a local commit. This changes source/build organization;
 it does not authorize a later stage or change authentication/media policy.
