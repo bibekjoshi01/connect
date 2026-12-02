@@ -10,7 +10,7 @@ info:
     All responses carry Cache-Control no-store. No credentials belong in query strings.
     Unknown/duplicate/missing/null JSON fields, invalid UTF-8 and bodies over 32 KiB
     are rejected. /v1 account routes are retired. Operational endpoints are unchanged.
-    See docs/development/password-auth.md for limits, normalization and migration policy.
+    See docs/development.md for development, security and migration guidance.
 servers:
   - url: https://localhost:8443
 security:

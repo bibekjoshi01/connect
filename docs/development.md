@@ -1,0 +1,99 @@
+# Development notes
+
+## Code and API ownership
+
+The server is one Go application. `src/api` wires the HTTP server and account
+repository; `src/migrate` runs embedded SQL from `src/migrations`.
+`src/accounts` owns account behavior and its repository interface;
+`src/accounts/postgres` implements storage. Keep account logic independent of
+client and media code. Configuration, database connections, HTTP routing and
+metrics have their own packages directly under `src/`.
+
+The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
+request, response and error changes with the client team. Update implementation,
+contracts and relevant tests together. The old WebAuthn `/v1` account routes are
+retired. Only password/CIDN authentication is implemented; 2FA, calling and mobile
+auth integration remain future work. Backend tests do not establish mobile or
+manual acceptance.
+
+## Auth behavior to preserve
+
+- Registration uses a unique username and password and returns a profile, session and ten recovery codes.
+- Usernames follow `[a-z][a-z0-9_]{2,31}` after ASCII case folding. They can change; renaming releases the old name.
+- CIDNs are permanent, unique ten-digit strings. Preserve leading zeros and reject all-identical digits such as `0000000000`.
+- Login uses CIDN and password. A successful login atomically replaces the previous session; failed login leaves it valid. Old sessions fail on their next request.
+- Sessions expire exactly 168 hours after issuance. There is no refresh or sliding expiry. PostgreSQL checks expiry and revocation on authenticated requests.
+- One recovery code plus a new password recovers both password access and the CIDN. Recovery replaces all codes, revokes all sessions and requires normal login afterward.
+- Password change requires the current password and revokes all sessions. Code replacement requires the current password and replaces the entire code set. Ordinary password changes do not replace recovery codes.
+
+Passwords use NFC normalization and Argon2id; current validation and parameters
+live in [password.go](../src/accounts/password.go). Store only hashes of passwords,
+session tokens and recovery codes. Return codes only when created/replaced; they
+cannot be displayed again. Without CIDN/password or an unused recovery code, there
+is no recovery fallback. Clients must save returned CIDN and codes securely.
+
+Keep account-first transaction locking and credential-version checks. They prevent
+concurrent login or reset from issuing authority based on stale credentials.
+Keep strict JSON validation, generic login errors, bounded requests/KDF work,
+rate limits and timeouts. Never log credentials or disable TLS verification.
+Operational endpoints should remain behind private access controls.
+
+## Database migrations
+
+`src/migrations/00001_auth_accounts.sql` is a fresh-database baseline, version 1.
+Migrations are explicit commands; API startup never migrates or resets data.
+Do not rewrite applied migrations or automatically reset an application database.
+Older migration histories need a separate data-preserving transition.
+
+`make migrate ARGS=down` refuses nonempty account/auth-limit tables and unrelated
+schema objects. Readiness checks both migration version and required auth tables.
+
+## Integration tests
+
+Install/start PostgreSQL manually. In `psql` as an administrator, create a separate
+empty test database:
+
+```sql
+CREATE ROLE connect_test LOGIN;
+\password connect_test
+CREATE DATABASE connect_test OWNER connect_test;
+```
+
+Set `TEST_DATABASE_URL` in the ignored `.env` to this database's connection URL.
+It must use a loopback host, the name `connect_test`, and differ from
+`DATABASE_URL`. Tests refuse preexisting schema objects and concurrent runs.
+Successful tests remove their own schema and migration history. Failures retain
+fixtures for inspection; inspect them before preparing another empty test database.
+Tests must never use the application database.
+
+```bash
+make check
+make integration
+make security
+```
+
+For a single integration scenario:
+
+```bash
+TEST_RUN='TestPostgresFoundation/account_backend/code_only_recovery_and_replay' make integration
+```
+
+Integration tests cover real PostgreSQL, verified HTTPS, the built API process,
+revocation, recovery, concurrency, migration guards and database failures.
+
+## Manual smoke test
+
+Run the API with a trusted certificate at the address configured in `.env`.
+Use an API client with the account OpenAPI contract and secret local variables:
+
+1. Register and save the returned CIDN, token and recovery codes.
+2. Read/rename the profile using the token; verify the CIDN stays unchanged.
+3. Log in again with CIDN/password; verify the previous token fails.
+4. Log out; verify that token fails too.
+5. Recover using a code and new password; verify the CIDN is returned, old codes/tokens fail and normal login works with the new password.
+6. Verify password change and code replacement require the current password and have the revocation behavior above.
+
+Check `/healthz` for liveness and `/readyz` for database/schema readiness.
+Keep tokens, passwords, recovery codes and private environment values out of
+saved examples, screenshots and test reports. Record what was actually tested;
+automated checks do not imply manual or device acceptance.
