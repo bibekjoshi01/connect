@@ -38,7 +38,8 @@ Run these commands from the repository root.
 make backend-run
 ```
 
-The local API runs at `https://127.0.0.1:8443` with authentication always enabled.
+The API uses HTTPS at `API_LISTEN_ADDR` from the environment or `.env`
+(default `127.0.0.1:8443`), with authentication always enabled.
 Use the same `make backend-run` command and `.env` keys in development and
 production. Database URL and TLS paths are required before startup; see the
 [backend README](backend/README.md). Check `/healthz` and `/readyz` using trusted HTTPS.
