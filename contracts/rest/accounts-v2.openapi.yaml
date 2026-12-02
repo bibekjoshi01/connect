@@ -3,7 +3,8 @@ info:
   title: Connect password and CIDN accounts
   version: 2.0.0
   description: |
-    HTTPS-only backend API. CIDN is permanent; username is renameable.
+    Production/test require HTTPS; development permits HTTP only on loopback.
+    CIDN is permanent; username is renameable.
     Login replaces the previous session. Sessions expire absolutely after seven days.
     Recovery needs a recovery code and new password, never a CIDN or active session.
     Recovery returns CIDN and new codes, revokes all sessions and requires normal login.
@@ -12,7 +13,10 @@ info:
     are rejected. /v1 account routes are retired. Operational endpoints are unchanged.
     See docs/development.md for development, security and migration guidance.
 servers:
+  - url: http://127.0.0.1:8080
+    description: Local development only
   - url: https://localhost:8443
+    description: HTTPS endpoint; configure host/port and trusted certificates
 security:
   - bearerAuth: []
 paths:

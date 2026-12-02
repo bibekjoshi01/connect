@@ -15,7 +15,7 @@ help:
 	@echo 'Run these commands from the connect-server root:'
 	@echo '  make env          Create .env if missing'
 	@echo '  make migrate      Apply database migrations (ARGS=status or ARGS=down optional)'
-	@echo '  make run          Start the HTTPS API using .env'
+	@echo '  make run          Start the API using .env'
 	@echo '  make build        Build API and migration executables in .build/'
 	@echo '  make test         Run Python and Go unit tests'
 	@echo '  make lint         Check Go formatting and run go vet'

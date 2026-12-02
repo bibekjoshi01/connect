@@ -25,20 +25,28 @@ import (
 	"time"
 )
 
-// Starts the built executable, not only its HTTP handler. The trusted certificate
-// and TLS key are temporary local test data; verification is never disabled.
+// Starts the built executable over development HTTP and verified test HTTPS.
+// Both modes must keep account authentication enabled, including with a stale flag.
 func testAccountProcess(t *testing.T) {
-	for _, legacyFlag := range []bool{false, true} {
-		name := "without auth flag"
-		if legacyFlag {
-			name = "old false flag cannot disable auth"
+	for _, environment := range []string{"development", "test"} {
+		for _, legacyFlag := range []bool{false, true} {
+			name := environment + "/without auth flag"
+			if legacyFlag {
+				name = environment + "/old false flag cannot disable auth"
+			}
+			t.Run(name, func(t *testing.T) { testAccountProcessCase(t, environment, legacyFlag) })
 		}
-		t.Run(name, func(t *testing.T) { testAccountProcessCase(t, legacyFlag) })
 	}
 }
-func testAccountProcessCase(t *testing.T, legacyFlag bool) {
+func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 	t.Helper()
-	certFile, keyFile, pool := localCertificate(t)
+	scheme := "http"
+	certFile, keyFile := "", ""
+	var pool *x509.CertPool
+	if environment != "development" {
+		scheme = "https"
+		certFile, keyFile, pool = localCertificate(t)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +62,7 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary)
-	cmd.Env = []string{"APP_ENV=test", "DATABASE_URL=" + os.Getenv("TEST_DATABASE_URL"), "API_LISTEN_ADDR=" + addr,
+	cmd.Env = []string{"APP_ENV=" + environment, "DATABASE_URL=" + os.Getenv("TEST_DATABASE_URL"), "API_LISTEN_ADDR=" + addr,
 		"API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
 	if legacyFlag {
 		cmd.Env = append(cmd.Env, "AUTH_ENABLED=false")
@@ -77,10 +85,11 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: time.Second}
+	baseURL := scheme + "://" + addr
 	deadline := time.Now().Add(5 * time.Second)
 	ready := false
 	for time.Now().Before(deadline) {
-		response, err := client.Get("https://" + addr + "/readyz")
+		response, err := client.Get(baseURL + "/readyz")
 		if err == nil {
 			_, _ = io.Copy(io.Discard, response.Body)
 			_ = response.Body.Close()
@@ -98,25 +107,25 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	if !ready {
-		t.Fatal("TLS API did not become ready")
+		t.Fatal("API did not become ready over " + scheme)
 	}
-	response, err := client.Get("https://" + addr + "/v2/me")
+	response, err := client.Get(baseURL + "/v2/me")
 	if err != nil {
-		t.Fatal("verified TLS protected-profile request failed")
+		t.Fatal("protected-profile request failed")
 	}
 	_, _ = io.Copy(io.Discard, response.Body)
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatal("protected account route did not require a session")
 	}
-	username := "process_test"
+	username := "process_" + environment
 	if legacyFlag {
 		username += "_legacyflag"
 	}
 	payload, _ := json.Marshal(map[string]string{"username": username, "password": "a process integration test phrase"})
-	response, err = client.Post("https://"+addr+"/v2/accounts", "application/json", bytes.NewReader(payload))
+	response, err = client.Post(baseURL+"/v2/accounts", "application/json", bytes.NewReader(payload))
 	if err != nil {
-		t.Fatal("verified TLS registration failed")
+		t.Fatal("registration failed")
 	}
 	body, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()
@@ -136,7 +145,7 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 		t.Fatal("API shutdown exceeded deadline")
 	}
 	text := logs.String()
-	if !strings.Contains(text, "api stopped") || strings.Contains(text, os.Getenv("TEST_DATABASE_URL")) || strings.Contains(text, "process_test") || strings.Contains(text, "127.0.0.1:") && strings.Contains(text, "TLS handshake") {
+	if !strings.Contains(text, "api stopped") || !strings.Contains(text, baseURL) || strings.Contains(text, os.Getenv("TEST_DATABASE_URL")) || strings.Contains(text, username) || strings.Contains(text, "127.0.0.1:") && strings.Contains(text, "TLS handshake") {
 		t.Fatal("unexpected or sensitive lifecycle log")
 	}
 	// The process account is isolated test data, cleared by the account test suite.

@@ -62,12 +62,24 @@ func (l *limiter) allow(peer string, category int, now time.Time) bool {
 }
 
 type httpAPI struct {
-	service *Service
-	limiter limiter
+	service           *Service
+	limiter           limiter
+	allowLoopbackHTTP bool
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/v2/", &httpAPI{service: s})
+}
+
+// RegisterDevelopmentRoutes allows HTTP only from a direct loopback peer.
+// The API process also restricts its development listener to loopback addresses.
+func (s *Service) RegisterDevelopmentRoutes(mux *http.ServeMux) {
+	mux.Handle("/v2/", &httpAPI{service: s, allowLoopbackHTTP: true})
+}
+
+func loopbackPeer(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && net.ParseIP(host).IsLoopback()
 }
 func reply(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
@@ -109,7 +121,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.TLS == nil {
+	if r.TLS == nil && !(a.allowLoopbackHTTP && loopbackPeer(r.RemoteAddr)) {
 		reply(w, 400, map[string]string{"error": "https_required"})
 		return
 	}

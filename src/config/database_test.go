@@ -13,6 +13,7 @@ func TestDatabaseConfiguration(t *testing.T) {
 	}{
 		{"local development", nil, false},
 		{"remote verified TLS", map[string]string{"DATABASE_URL": "postgres://connect:secret@db.example.com/connect?sslmode=verify-full", "APP_ENV": "production"}, false},
+		{"production public listener", map[string]string{"DATABASE_URL": "postgres://connect:secret@db.example.com/connect?sslmode=verify-full", "APP_ENV": "production", "API_LISTEN_ADDR": "0.0.0.0:8443"}, false},
 		{"missing URL", map[string]string{"DATABASE_URL": ""}, true},
 		{"redacted malformed URL", map[string]string{"DATABASE_URL": "postgres://user:highly-sensitive%wrong@127.0.0.1/connect"}, true},
 		{"remote plaintext", map[string]string{"DATABASE_URL": "postgres://connect:secret@db.example.com/connect?sslmode=disable"}, true},

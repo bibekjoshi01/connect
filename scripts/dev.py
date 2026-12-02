@@ -35,7 +35,7 @@ def initialize_environment():
         return
     with open(path, "x", opener=lambda p, f: os.open(p, f, 0o600)) as output:
         output.write((ROOT / ".env.example").read_text())
-    print("Created .env; configure your PostgreSQL URL and TLS paths.")
+    print("Created .env; configure your PostgreSQL URL. Production also needs TLS paths.")
 
 
 def database_target(raw):

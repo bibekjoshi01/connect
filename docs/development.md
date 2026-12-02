@@ -38,6 +38,14 @@ Keep strict JSON validation, generic login errors, bounded requests/KDF work,
 rate limits and timeouts. Never log credentials or disable TLS verification.
 Operational endpoints should remain behind private access controls.
 
+## HTTP and HTTPS
+
+`APP_ENV=development` serves HTTP only on a loopback listener and ignores TLS file
+settings. Auth routes also require a direct loopback peer for HTTP requests;
+forwarded headers cannot bypass this boundary. `APP_ENV=production` and `test`
+require valid TLS certificate/key files and serve HTTPS. Authentication, validation,
+rate limits and session checks remain active in every environment.
+
 ## Database migrations
 
 `src/migrations/00001_auth_accounts.sql` is a fresh-database baseline, version 1.
@@ -78,12 +86,13 @@ For a single integration scenario:
 TEST_RUN='TestPostgresFoundation/account_backend/code_only_recovery_and_replay' make integration
 ```
 
-Integration tests cover real PostgreSQL, verified HTTPS, the built API process,
+Integration tests cover real PostgreSQL, local development HTTP, verified HTTPS, the built API process,
 revocation, recovery, concurrency, migration guards and database failures.
 
 ## Manual smoke test
 
-Run the API with a trusted certificate at the address configured in `.env`.
+Run the API at the address configured in `.env`: HTTP in development, or HTTPS
+with a trusted certificate in production/test.
 Use an API client with the account OpenAPI contract and secret local variables:
 
 1. Register and save the returned CIDN, token and recovery codes.

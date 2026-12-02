@@ -7,8 +7,14 @@ func TestLoad(t *testing.T) {
 		name, value, want string
 		invalid           bool
 	}{
-		{name: "default", want: "127.0.0.1:8443"},
+		{name: "default", want: "127.0.0.1:8080"},
 		{name: "ipv6", value: "[::1]:8081", want: "[::1]:8081"},
+		{name: "localhost", value: "localhost:8080", want: "localhost:8080"},
+		{name: "wildcard", value: ":8080", invalid: true},
+		{name: "ipv4 wildcard", value: "0.0.0.0:8080", invalid: true},
+		{name: "ipv6 wildcard", value: "[::]:8080", invalid: true},
+		{name: "LAN address", value: "192.168.1.5:8080", invalid: true},
+		{name: "remote hostname", value: "api.example.test:8080", invalid: true},
 		{name: "missing port", value: "localhost", invalid: true},
 		{name: "zero port", value: "127.0.0.1:0", invalid: true},
 		{name: "overflow", value: "127.0.0.1:65536", invalid: true},

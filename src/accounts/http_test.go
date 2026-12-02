@@ -78,6 +78,36 @@ func TestHTTPSAndBearerBoundaries(t *testing.T) {
 		}
 	}
 }
+func TestDevelopmentHTTPRequiresLoopbackAndStillAuthenticates(t *testing.T) {
+	service := New(nil)
+	mux := http.NewServeMux()
+	service.RegisterDevelopmentRoutes(mux)
+	for _, tc := range []struct {
+		name, peer string
+		want       int
+	}{
+		{"IPv4 loopback", "127.0.0.1:1234", 401},
+		{"IPv6 loopback", "[::1]:1234", 401},
+		{"remote peer", "192.0.2.1:1234", 400},
+		{"invalid peer", "invalid", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "http://127.0.0.1:8080/v2/me", nil)
+			r.RemoteAddr = tc.peer
+			r.Header.Set("X-Forwarded-For", "127.0.0.1")
+			r.Header.Set("X-Forwarded-Proto", "https")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("development HTTP bypassed transport or authentication checks")
+			}
+			if tc.want == 401 && w.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Fatal("loopback HTTP must still require authentication")
+			}
+		})
+	}
+}
+
 func TestSourceLimiterAndEviction(t *testing.T) {
 	l := limiter{}
 	now := time.Now()

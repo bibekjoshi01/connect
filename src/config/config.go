@@ -24,9 +24,9 @@ type Config struct {
 func Load(getenv func(string) string) (Config, error) {
 	addr := getenv("API_LISTEN_ADDR")
 	if addr == "" {
-		addr = "127.0.0.1:8443"
+		addr = "127.0.0.1:8080"
 	}
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return Config{}, fmt.Errorf("API_LISTEN_ADDR must be host:port: %w", err)
 	}
@@ -40,6 +40,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Environment != "development" && cfg.Environment != "test" && cfg.Environment != "production" {
 		return Config{}, fmt.Errorf("APP_ENV must be development, test, or production")
+	}
+	if cfg.Environment == "development" && host != "localhost" && !net.ParseIP(host).IsLoopback() {
+		return Config{}, fmt.Errorf("development HTTP requires a loopback API_LISTEN_ADDR, such as 127.0.0.1:8080")
 	}
 	if err := validateDatabaseURL(cfg.DatabaseURL, cfg.Environment); err != nil {
 		return Config{}, err

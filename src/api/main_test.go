@@ -7,21 +7,27 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"connect.local/api/src/config"
 )
 
-func TestStartupRequiresTLSRegardlessOfOldAuthFlag(t *testing.T) {
+func TestNonDevelopmentStartupRequiresTLSRegardlessOfOldAuthFlag(t *testing.T) {
 	for _, tc := range []struct {
-		name, flag, cert, key, want string
+		name, environment, flag, cert, key, want string
 	}{
-		{"missing pair", "", "", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required"},
-		{"old false flag cannot bypass TLS", "false", "", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required"},
-		{"missing key", "", "certificate.pem", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required"},
-		{"missing certificate", "", "", "private.key", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required"},
-		{"invalid pair", "", "certificate.pem", "private.key", "API TLS certificate/key could not be loaded"},
+		{"test missing pair", "test", "", "", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required outside development"},
+		{"production cannot bypass TLS", "production", "false", "", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required outside development"},
+		{"missing key", "production", "", "certificate.pem", "", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required outside development"},
+		{"missing certificate", "production", "", "", "private.key", "API_TLS_CERT_FILE and API_TLS_KEY_FILE are required outside development"},
+		{"invalid pair", "production", "", "certificate.pem", "private.key", "API TLS certificate/key could not be loaded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DATABASE_URL", "postgres://connect:unused@127.0.0.1/connect?sslmode=disable")
-			t.Setenv("APP_ENV", "test")
+			mode := "disable"
+			if tc.environment == "production" {
+				mode = "verify-full"
+			}
+			t.Setenv("DATABASE_URL", "postgres://connect:unused@127.0.0.1/connect?sslmode="+mode)
+			t.Setenv("APP_ENV", tc.environment)
 			t.Setenv("API_LISTEN_ADDR", "127.0.0.1:8443")
 			t.Setenv("AUTH_ENABLED", tc.flag)
 			for _, key := range []string{"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONNECT_TIMEOUT", "DB_STARTUP_TIMEOUT", "DB_READY_TIMEOUT", "DB_MIGRATION_TIMEOUT"} {
@@ -43,6 +49,15 @@ func TestStartupRequiresTLSRegardlessOfOldAuthFlag(t *testing.T) {
 				t.Fatalf("startup error = %v, want %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestDevelopmentDoesNotRequireOrLoadCertificates(t *testing.T) {
+	for _, paths := range [][2]string{{"", ""}, {"missing-cert.pem", "missing-private.key"}, {"missing-cert.pem", ""}} {
+		cfg, err := apiTLSConfig(config.Config{Environment: "development"}, paths[0], paths[1])
+		if err != nil || cfg != nil {
+			t.Fatal("development must use HTTP without reading certificates")
+		}
 	}
 }
 

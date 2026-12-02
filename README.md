@@ -15,12 +15,14 @@ make env
 Edit `.env` using [.env.example](.env.example) as the reference:
 
 - `DATABASE_URL`: PostgreSQL URL with your role, password, host, port and database name. URL-encode reserved characters in credentials.
-- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: absolute paths to your HTTPS certificate and private key.
-- `API_LISTEN_ADDR`: defaults to `127.0.0.1:8443`.
+- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: required in production; ignored in development. Use absolute paths to your certificate and private key.
+- `API_LISTEN_ADDR`: defaults to `127.0.0.1:8080`.
 - `APP_ENV`: `development` locally or `production` on your server.
 
-Keep TLS files in `certs/`; only `.gitkeep` is tracked. Clients must trust the
-certificate's CA and matching hostname/IP. Production and remote PostgreSQL
+Development uses HTTP on loopback addresses (`127.0.0.1`, `localhost` or `::1`);
+no certificates are needed. Production uses HTTPS and requires TLS files.
+Keep those files in `certs/`; only `.gitkeep` is tracked. HTTPS clients must trust
+the certificate's CA and matching hostname/IP. Production and remote PostgreSQL
 connections require verified TLS (`sslmode=verify-full`); local development may
 use `sslmode=disable`.
 
@@ -33,8 +35,9 @@ make migrate
 make run
 ```
 
-The API serves HTTPS at the configured address. For the default address, liveness
-is `https://127.0.0.1:8443/healthz`. Stop with Ctrl+C.
+In development, open `http://127.0.0.1:8080/healthz` (adjust for your configured
+address). Production serves HTTPS. Startup logs include the full URL.
+Authentication stays enabled in both environments. Stop with Ctrl+C.
 
 ## Commands
 
@@ -54,9 +57,9 @@ make security             # Dependency scan; requires network access
 
 - `src/`: API and migration entry points, accounts, database, configuration and HTTP code.
 - `scripts/`: environment loader and its tests.
-- `tests/`: PostgreSQL/HTTPS integration tests.
+- `tests/`: PostgreSQL and HTTP/HTTPS integration tests.
 - `contracts/`: canonical OpenAPI definitions shared with the client team.
-- `infra/`: reference configuration for future services; 
+- `infra/`: reference configuration for future services.
 
 Read [development notes](docs/development.md) for auth rules, migrations and testing.
 [AGENTS.md](AGENTS.md) contains concise guidance for coding agents.
