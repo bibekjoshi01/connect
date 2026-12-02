@@ -23,3 +23,10 @@ Future reviewed contracts go in `rest/`, `signaling/`, and `media/` when needed.
 Use explicit protocol/schema versions, compatibility rules, and golden vectors.
 Signaling and media are separate protocols. No session media keys or plaintext audio
 may be placed in ordinary signaling. No media wire format is approved yet.
+
+## Repository ownership
+
+These schemas are canonical in `connect-server`. The separate
+[client repository](https://github.com/bibekjoshi01/connect-client) references a
+pinned revision in its `contracts/README.md`; do not edit a second master copy.
+Coordinate request/response and version changes with the client team.

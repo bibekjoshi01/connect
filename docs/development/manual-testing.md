@@ -2,7 +2,7 @@
 
 Updated 2026-12-02. Run from the repository root unless stated otherwise.
 Unchecked items have not been manually verified in this review. The existing
-runtime includes the Stage 2 backend and a presentation-only mobile preview. Backend account
+platform includes the Stage 2 backend and a separate client-repository UI preview. Backend account
 cases are now covered by synthetic HTTPS/PostgreSQL integration tests; their
 manual checkboxes remain unexecuted. Android account cases remain future work.
 See the [backend README](../../backend/README.md) for v2 authentication/TLS settings.
@@ -12,20 +12,14 @@ Earlier WebAuthn acceptance items are superseded by the current password design.
 
 - [ ] Go 1.26.11 and Python 3.10+ are available. PostgreSQL is installed/started
   manually, with application and separate empty `connect_test` databases configured.
-- [ ] For mobile checks, Flutter 3.47.8, JDK 21 and the Android SDK/device are
-  configured using [toolchains.md](toolchains.md) and [stage-1.md](stage-1.md).
-  A project-local Flutter SDK is available in ignored `.tools/flutter`.
 - [ ] Run the relevant baseline checks and record their exit results:
 
 ```bash
 make backend-lint backend-test backend-build
-make native-format-check native-test CLANG_FORMAT=.tools/format/bin/clang-format
-make mobile-check mobile-apk
 make backend-integration
 ```
 
-Use `CLANG_FORMAT=clang-format` if the pinned formatter is installed on PATH
-instead. The integration target requires a manually created empty local `connect_test`
+The integration target requires a manually created empty local `connect_test`
 database in `TEST_DATABASE_URL`; it must differ from the application database. Local HTTP tests need permission to
 bind loopback ports. A blocked tool or skipped suite is not a passing check.
 
@@ -94,36 +88,6 @@ Rollback/reapply and concurrent migrations belong in `make backend-integration`'
 dedicated empty native test database. PostgreSQL lifecycle is managed manually;
 project commands do not create, stop or delete its server.
 
-## Android UI preview — no integration
-
-With an emulator or device selected:
-
-```bash
-cd mobile-app
-flutter run
-```
-
-- [ ] Welcome explains the design preview. Get started opens local profile setup;
-  Back returns without creating a profile.
-- [ ] Empty/invalid usernames show an error. A valid name opens Recents, and Settings
-  shows its lowercase form. No account is registered or Call ID generated.
-- [ ] The green call button opens New call, which rejects invalid Call IDs. A 32-character hexadecimal ID opens the
-  disconnected call preview. Mute/speaker change visual state only; Back to calls
-  returns home without creating call history or requesting audio permissions.
-- [ ] The dial pad shows 0–9 and A–F without opening a keyboard. Taps update the
-  large ID display, stop at 32 characters, and backspace removes one character;
-  holding backspace clears it. Paste accepts a complete valid ID and rejects
-  invalid/overlong content without replacing the current entry.
-- [ ] Edit the preview profile; canceling preserves the previous name.
-- [ ] Appearance switches between system, light and dark. Canceling reset keeps
-  the profile; confirming reset returns to welcome and restores system appearance.
-- [ ] Test narrow screens, an open keyboard and enlarged system text; all actions
-  remain reachable by scrolling, without overflow or crashes.
-- [ ] Background and reopen the app; the preview remains usable. A process restart
-  clears the local profile and theme selection.
-- [ ] The preview works with the backend stopped. This does not prove offline
-  account or calling behavior; no integration is present.
-
 ## Backend acceptance — password/CIDN v2; manual review pending
 
 Use a disposable local database and the [v2 contract](../../contracts/rest/accounts-v2.openapi.yaml).
@@ -169,22 +133,11 @@ expiry is tested by controlled timestamps in the isolated database; don't wait a
 week or alter a real account's database manually. Record manual observations
 separately from automated results; these checkboxes are intentionally unchecked.
 
-## Future Android integration — not implemented
+## Client acceptance boundary
 
-- [ ] Kotlin owns Keystore-protected session storage and backup exclusion.
-- [ ] Session survives app restart until its original seven-day deadline; it is
-  cleared after logout, expiry or server-side revocation. No silent extension.
-- [ ] Passwords/recovery codes are not retained after their intended UI step.
-  Tokens/codes never enter preferences, logs, analytics, crash reports or backups.
-- [ ] Switching devices replaces server authority; the old app returns to login
-  when its next authenticated request is rejected.
-- [ ] Account creation/recovery explains saving CIDN and codes, and handles a
-  lost response without a username-based or administrator bypass.
-- [ ] Validate HTTPS hostname/CA verification and lifecycle behavior on a physical
-  phone. Backend fixtures establish no Android storage/lifecycle acceptance.
-
-The presentation preview still uses its previous local sample IDs and has no
-backend authentication or calling integration. It will be updated separately.
+Mobile UI, Android storage/lifecycle and native-engine acceptance live in
+[connect-client](https://github.com/bibekjoshi01/connect-client/blob/main/docs/development/manual-testing.md).
+Backend fixtures cannot establish physical-device or complete calling acceptance.
 
 ## Evidence and review
 

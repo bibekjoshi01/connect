@@ -1,38 +1,28 @@
-# Connect
+# Connect Server
 
-An Android-first app-to-app voice project with a Flutter app, Go backend and
-portable C++ engine. The mobile app and backend are built and run separately.
+Go backend for Connect: account authentication, permanent CIDN identities,
+revocable sessions, PostgreSQL storage and versioned APIs.
 
-Currently, the backend supports password/CIDN accounts, seven-day sessions and
-recovery codes through its [v2 API](contracts/rest/accounts-v2.openapi.yaml). The mobile
-app has a local UI preview; account integration and calling are still pending.
-
-## Repository structure
+The Android application and portable C++ engine live in
+[connect-client](https://github.com/bibekjoshi01/connect-client). This repository
+builds without Flutter, Android SDK/NDK or a C++ toolchain.
 
 ```text
-mobile-app/       Flutter UI and Kotlin Android host
-backend/          Go API, database migrations and backend tests
-native-engine/    Portable C++ engine foundation
-infrastructure/   Manual database setup and future TURN reference
-contracts/        Shared API definitions for backend and mobile
-docs/            Architecture, setup and development guides
+backend/          Go API, database migrations, scripts and tests
+contracts/        Canonical versioned API definitions for both teams
+infrastructure/   Manual PostgreSQL setup and future TURN reference
+docs/             Server architecture, approvals and validation records
 ```
 
-## Requirements
+## Run
 
-- **Backend:** Go 1.26.11, Python 3.10+, manually installed PostgreSQL and Make.
-- **Mobile:** Flutter 3.47.8, JDK 21, Android SDK and a device or emulator.
-- **Native engine:** C++20 compiler and CMake.
+Requirements: Go 1.26.11, Python 3.10+, Make and manually installed PostgreSQL.
+Configure the root `.env` from [.env.example](.env.example), including
+`DATABASE_URL` and TLS certificate/key paths. See
+[manual database setup](infrastructure/README.md).
 
-See [toolchain setup](docs/development/toolchains.md) for details.
-
-## Run locally
-
-Run these commands from the repository root.
-
-**Start the backend:** install/start PostgreSQL and configure `.env` using the
-[manual setup](infrastructure/README.md). On first setup run `make env` and
-`make backend-migrate`. Then start the API:
+On first setup, run `make env`, configure its values, then run
+`make backend-migrate`. Start the backend with:
 
 ```bash
 make backend-run
@@ -40,36 +30,28 @@ make backend-run
 
 The API uses HTTPS at `API_LISTEN_ADDR` from the environment or `.env`
 (default `127.0.0.1:8443`), with authentication always enabled.
-Use the same `make backend-run` command and `.env` keys in development and
-production. Database URL and TLS paths are required before startup; see the
-[backend README](backend/README.md). Check `/healthz` and `/readyz` using trusted HTTPS.
+The same command and configuration keys apply in development and production.
+Stop with Ctrl+C. PostgreSQL lifecycle is managed manually.
 
-**Run the Android app** in another terminal with a device or emulator connected:
-
-```bash
-make mobile-run
-```
-
-Explore welcome, profile setup, calls, Call ID entry and appearance settings.
-Preview data resets on app restart; no account or call is created.
-
-To build a debug APK, use `make mobile-apk`. The APK is written to
-`mobile-app/build/app/outputs/flutter-apk/app-debug.apk`.
-
-Stop the backend with `Ctrl+C`. Manage PostgreSQL with your system service manager.
-The generated root `.env` contains local credentials and must stay out of Git.
-[.env.example](.env.example) contains backend settings and the optional test database URL.
-No separate backend/mobile `.env` is currently loaded; the mobile preview needs
-no environment configuration. `make env` preserves existing files, so apply
-new template settings to an existing `.env` manually.
-
-## Checks
+## Verify
 
 ```bash
-make backend-check backend-integration backend-security
-make mobile-check
-make native-test
+make backend-check
+make backend-integration
+make backend-security
 ```
 
-Buildable components have their own README and Makefile. Database tests require
-an empty local `connect_test` database configured as `TEST_DATABASE_URL`. Run `make help` for more commands.
+Integration tests require a separate empty local `connect_test` database in
+`TEST_DATABASE_URL`. They never use the application database. See the
+[backend guide](backend/README.md) and [manual checklist](docs/development/manual-testing.md).
+
+## Client contract
+
+[contracts/rest/accounts-v2.openapi.yaml](contracts/rest/accounts-v2.openapi.yaml)
+is the authoritative auth API. The client repository pins a server revision;
+coordinate changes to request/response/error behavior with the mobile team.
+Client source and mobile/native CI are not part of the server repository.
+
+Private `.env`, keys, certificates, caches and local data remain ignored.
+The existing server history is preserved; client source was extracted separately.
+Repository separation is documented in [decision 0004](docs/decisions/0004-repository-separation.md).

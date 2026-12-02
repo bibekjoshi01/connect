@@ -6,11 +6,11 @@ deployment remains unimplemented and requires later approval.
 
 ## Projects and runtime locations
 
-`mobile-app` is the Android application. Flutter/Dart and Kotlin run on the
-phone. `native-engine` is a portable native library intended for inclusion in that
+[connect-client](https://github.com/bibekjoshi01/connect-client) owns the Android application. Flutter/Dart and Kotlin run on the
+phone. Its `native-engine` is a portable native library intended for inclusion in that
 application later; it is not a remotely hosted RTC processing service.
 
-`backend` is a separate Go server. It implements account operations;
+This `connect-server` repository owns the separate Go server in `backend/`. It implements account operations;
 authenticated signaling remains a future stage. PostgreSQL stores server data, Redis is optional and
 needs a demonstrated use, and coturn provides standard STUN/TURN infrastructure.
 Server components do not require a Flutter installation in their release image.
@@ -18,12 +18,12 @@ Server components do not require a Flutter installation in their release image.
 `contracts` holds shared API definitions used by the server and mobile client;
 it has no runtime process. `infrastructure` owns independently managed dependency
 services. Both live at the repository root, outside application source.
-One repository supports coordinated changes while preserving separate builds,
-configuration, deployments and version compatibility.
+The two repositories have independent builds and deployments. The server owns
+the canonical contract and the client pins a reviewed revision.
 
 ## Android release flow — future
 
-Build the app using the Android SDK/NDK and package its native libraries inside
+In the client repository, build the app using the Android SDK/NDK and package its native libraries inside
 the application. For development, `make mobile-apk` builds a debug APK that can be
 installed directly. For Google Play, configure reviewed release signing and
 produce a signed Android App Bundle, then use an approved Play release process.
@@ -66,7 +66,7 @@ A compatible server fix need not require a new Android release, and a UI-only
 change need not redeploy the backend. Version contracts and preserve compatibility
 for installed app versions; coordinated breaking changes need an explicit plan.
 
-Existing CI jobs already validate components separately. Artifact signing,
+Each repository owns its CI: Go checks here, mobile/native checks in the client. Artifact signing,
 environment-specific deployment pipelines, hosting selection, DNS/TLS and public
 TURN belong to approved later work. Evaluate costs before selecting or provisioning
 hosting or distribution accounts. No paid provider is selected by this proposal.

@@ -121,6 +121,8 @@ migration limitations. Automated checks do not replace manual/mobile acceptance.
 `internal/accounts` owns behavior, HTTP validation and the repository interface;
 `internal/accounts/postgres` implements storage and account-first transaction
 locking. `internal/config` validates process configuration; `internal/database`
-owns bounded connectivity. Shared contracts live outside this Go module in
-`../contracts/`. Health/readiness/metrics remain operational endpoints; public
-operational access and public signup deployment are not approved.
+owns bounded connectivity. Shared canonical contracts live outside this Go module in
+`../contracts/`. The Android app/native engine live in the separate
+[client repository](https://github.com/bibekjoshi01/connect-client). Health/readiness/metrics
+remain operational endpoints; public operational access and public signup
+deployment are not approved.

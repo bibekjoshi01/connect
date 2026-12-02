@@ -1,5 +1,10 @@
 # 0003 — Independent components and shared boundaries
 
+> Repository ownership update, 2026-12-02: the combined layout below is historical.
+> [Decision 0004](0004-repository-separation.md) separates `connect-client` and
+> `connect-server` while preserving independent component builds.
+
+
 > Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
 > integration tests now use manually managed PostgreSQL; Compose files and
 > infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).

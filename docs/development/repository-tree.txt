@@ -1,49 +1,23 @@
-connect/
-├── mobile-app/                      Android app; Flutter and Kotlin together
-│   ├── lib/                         Presentation and app state
-│   ├── android/                     Kotlin host, Android resources and Gradle
-│   ├── test/                        Widget tests
-│   ├── .flutter-version
-│   ├── pubspec.yaml
-│   ├── pubspec.lock
-│   ├── Makefile
-│   └── README.md
-├── backend/                         Independently built Go server
+connect-server/
+├── backend/                         Go API, owned storage, migrations and tests
 │   ├── cmd/api/
 │   ├── cmd/migrate/
-│   ├── internal/accounts/postgres/
-│   ├── internal/config/
-│   ├── internal/database/
-│   ├── internal/httpserver/
-│   ├── internal/observability/
-│   ├── migrations/
-│   ├── scripts/dev.py
-│   ├── tests/integration/           Uses a manually created empty PostgreSQL test DB
+│   ├── internal/
+│   ├── migrations/00001_auth_accounts.sql
+│   ├── scripts/
+│   ├── tests/integration/           Explicit empty native PostgreSQL test database
 │   ├── go.mod
 │   ├── go.sum
 │   ├── Makefile
 │   └── README.md
-├── native-engine/                   Independent portable C++20 library
-│   ├── include/connect/rtc/
-│   ├── src/
-│   ├── tests/
-│   ├── tooling/requirements.txt
-│   ├── .clang-format
-│   ├── CMakeLists.txt
-│   ├── Makefile
-│   └── README.md
-├── contracts/                       Shared versioned API definitions
-│   ├── rest/
-│   └── README.md
-├── infrastructure/                  Manual PostgreSQL setup and future TURN reference
-│   ├── coturn/
-│   └── README.md
-├── docs/                            Architecture, decisions and stage records
-├── .github/workflows/validate.yml
-├── .env.example                     Shared local development configuration shape
+├── contracts/                       Canonical versioned APIs shared with the client
+├── infrastructure/                  Manual database setup and future TURN reference
+├── docs/                            Server architecture, approvals and stage history
+├── .github/workflows/validate.yml   Backend CI only
+├── .env.example
 ├── AGENTS.md
-├── Makefile                         Coordinates component Makefiles
-└── README.md                        Start here
+├── Makefile                         Server commands only
+└── README.md
 
-Ignored local state: .env, .build/, .cache/, .tools/, mobile-app/build/ and SDK caches.
-The tree summarizes source ownership; it omits deeper source files and generated artifacts.
+Flutter/Kotlin and portable C++ source: https://github.com/bibekjoshi01/connect-client
+Private .env, TLS files, generated artifacts and SDK caches remain ignored.

@@ -24,19 +24,12 @@ The reviewer subsequently requested manual setup and deferred Docker: backend
 run/migration/test commands connect directly to manually managed PostgreSQL,
 and CI uses the host PostgreSQL service without container tooling.
 
-On 2026-11-19 the reviewer authorized a minimal Flutter UI/UX preview ahead of
-integration: welcome, local profile setup, calls, Call ID entry, call controls
-preview and appearance settings. It has no backend, credential, audio or calling
-integration; preview state resets on restart. This advances presentation only,
-without completing Stage 4 or Android authentication acceptance.
-On 2026-11-29 the reviewer requested completion of the mobile design without
-backend integration and supplied familiar Android phone UI references, then
-requested an iPhone-style revision including typography. The presentation preview
-now includes sample recents/contacts, search and filters,
-favorites, contact details and local management, iPhone-style tabs and circular
-keypad, bundled Inter typography, call-state scenarios, and settings/help/privacy
-pages. These are in-memory UI interactions only; no authentication, real calling, permissions or media work
-is introduced. See the [mobile README](../../mobile-app/README.md) for the screen inventory.
+The mobile UI preview approvals from 2026-11-19 and 2026-11-29 remain valid.
+Client implementation, screen inventory, SDKs and native-media work now live in
+[connect-client](https://github.com/bibekjoshi01/connect-client). The server repository
+owns backend APIs/operations and canonical contracts only. The source split adds
+no runtime integration or later-stage authorization; see
+[decision 0004](../decisions/0004-repository-separation.md).
 
 Review the current backend and manual results before mobile integration or further
 identity scope. The historical stage sequence below still gates later calling
