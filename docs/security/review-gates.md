@@ -13,6 +13,18 @@ transfer. Following the QA findings, the reviewer authorized the mandatory
 standard WebAuthn enrollment assertion, security patch and CI scan on 2026-11-18.
 Android RP/app association and compatibility remain unresolved.
 
+## Password/CIDN replacement approval — 2026-12-02
+
+After agreeing password/CIDN login, recovery codes that recover CIDN/password,
+seven-day sessions and automatic old-device logout, the reviewer instructed the
+agent to start API implementation and write tests for joint validation. The
+[approval record and concrete design](../development/password-auth.md) govern
+this backend increment, including immediate code-authorized password reset and
+atomic session/code revocation. The former WebAuthn and provisional delayed
+recovery policies are superseded for these account flows. This does not approve
+any media key establishment, E2EE identity binding or broader transfer mechanism.
+Manual and Android session-storage acceptance remain pending.
+
 ## Peer key establishment proposal
 
 Recommendation for evaluation: **mutually authenticated DTLS 1.3**, as specified
@@ -51,10 +63,12 @@ security claim against WebRTC or Signal is supported by this project.
 
 ## Required decisions before dependent implementation
 
-1. Android authentication key algorithm, enrollment proof, challenge binding,
-   replay/expiry policy, secure credential storage and revocation semantics.
-2. Recovery authorization format/storage, security delay and cancellation rules;
-   transfer authorization and atomic replacement. No hidden bypass.
+1. Android Keystore-protected bearer-session persistence and backup exclusion.
+   Any future device-bound authentication keys require their own algorithm,
+   enrollment, replay/expiry and revocation review.
+2. The approved password/code recovery format and immediate revocation are in
+   the v2 design. Any additional recovery or transfer mechanism, delay or
+   cancellation policy needs separate approval. No hidden bypass.
 3. Peer identity trust model, reviewed protocol and library, verification UX,
    key-change behavior and account/device binding.
 4. Media packet specification and security review before custom encrypted media:

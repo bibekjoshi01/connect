@@ -1,11 +1,12 @@
 # Manual acceptance checklist
 
-Updated 2026-11-19. Run from the repository root unless stated otherwise.
+Updated 2026-12-02. Run from the repository root unless stated otherwise.
 Unchecked items have not been manually verified in this review. The existing
 runtime includes the Stage 2 backend and a presentation-only mobile preview. Backend account
 cases are now covered by synthetic HTTPS/PostgreSQL integration tests; their
 manual checkboxes remain unexecuted. Android account cases remain future work.
-See [Stage 2 setup and results](stage-2-results.md) for the opt-in RP/TLS settings.
+See the [backend README](../../backend/README.md) for opt-in v2 authentication/TLS settings.
+Earlier WebAuthn acceptance items are superseded by the current password design.
 
 ## Prerequisites and automated baseline
 
@@ -48,16 +49,16 @@ In a second terminal:
 curl --max-time 5 -i http://127.0.0.1:8080/healthz
 curl --max-time 5 -i http://127.0.0.1:8080/readyz
 curl --max-time 5 -i http://127.0.0.1:8080/metrics
-curl --max-time 5 -i http://127.0.0.1:8080/v1/me
+curl --max-time 5 -i http://127.0.0.1:8080/v2/me
 ```
 
 - [ ] Liveness returns HTTP 200 and `{"status":"ok"}`.
 - [ ] Readiness returns HTTP 200 and `{"status":"ready"}` after migration.
 - [ ] Metrics returns fixed `connect_*` counters and database pool gauges,
   without request bodies, credentials or user identifiers.
-- [ ] `/v1/me` returns 404 with authentication settings absent. With explicit RP
-  configuration the server requires HTTPS, and this route requires a session.
-- [ ] Applying migrations again succeeds; status remains version 3.
+- [ ] `/v2/me` returns 404 with authentication disabled. With `AUTH_ENABLED=true`
+  the server requires HTTPS, and this route requires a session.
+- [ ] Applying migrations again succeeds; status remains version 1.
 
 For the database outage test, stop only this project's development PostgreSQL:
 
@@ -116,61 +117,67 @@ flutter run
 - [ ] The preview works with the backend stopped. This does not prove offline
   account or calling behavior; no integration is present.
 
-## Backend acceptance — Stage 2, implemented; manual review pending
+## Backend acceptance — password/CIDN v2; manual review pending
 
-Execute against a disposable test database using the [versioned contract](../../contracts/rest/accounts-v1.openapi.yaml)
-and synthetic WebAuthn fixtures. Real private device credentials, bearer tokens,
-authentication handles and captured ceremony bodies must not enter Git or test
-reports. Do not add an API that bypasses real verification for manual testing.
+Use a disposable local database and the [v2 contract](../../contracts/rest/accounts-v2.openapi.yaml).
+Configure trusted HTTPS and `AUTH_ENABLED=true` as described in the backend README.
+Import the contract into an API client, keeping credentials in private local secret
+variables. Never disable certificate verification or capture credentials in reports.
 
-- [ ] Register a new username; verify immutable account/Call IDs, exactly one
-  active device, and one live session only after the signed proof step. Neither
-  options nor attestation finish may create account/device/session rows. Finish
-  must return 202/assertion options without token, profile or device handle.
-- [ ] With that session, `/v1/me` returns only the account's profile. Missing,
-  invalid, revoked and expired sessions receive generic 401 responses.
-- [ ] Login rotates the session atomically; the previous token no longer works.
-  Logout revokes the current token while permitting a new real authentication.
-- [ ] Duplicate username, reused credential and concurrent registration attempts
-  create no partial accounts; only one racing enrollment wins.
-- [ ] Replayed, expired, exhausted or wrong-operation ceremonies fail. Concurrent
-  finishes issue at most one session and update verifier state consistently.
-- [ ] Invalid signatures, wrong RP/origin, missing user verification, backup
-  eligibility/state and clone warnings fail under the approved policy.
-- [ ] Unknown auth handles receive equivalent-shaped options and cannot log in.
-  Knowing a username or Call ID grants no account access.
-- [ ] Strict body/field validation, body size, ceremony capacity, verification
-  concurrency and throttling limits reject excess work without unbounded growth.
-- [ ] Database outage fails authenticated requests closed with sanitized errors;
-  recovery does not restore revoked sessions.
-- [ ] Logs, metrics and error responses contain no tokens, handles, challenges,
-  credential bodies or database credentials. Responses use `Cache-Control: no-store`.
+- [ ] Register with username/password. Save CIDN and ten recovery codes. Verify
+  username normalization, fixed ten-digit CIDN and an expiry seven days away.
+- [ ] Try duplicate username (409), short/common password (400) and malformed
+  CIDN/password requests. Verify no partial account or session is created.
+- [ ] Read `/v2/me` with the bearer token; response contains only account ID,
+  username and CIDN. Missing/invalid/expired/revoked tokens receive generic 401.
+- [ ] Login with CIDN/password from a second client. Old token must fail on its
+  next request; the new one works. Failed login must leave the active token usable.
+  Unknown CIDN and wrong password must have the same generic error body.
+- [ ] Rename username. CIDN/account ID stay unchanged; collisions return 409.
+  Neither username nor old username can replace CIDN in a login request.
+- [ ] Logout and verify the token fails. Log in again normally.
+- [ ] Change password with current password. All sessions stop working; login
+  works only with the new password. Incorrect current password changes nothing.
+- [ ] Replace recovery codes using the active session and current password.
+  Old codes fail; save the ten new codes. Session expiry must not be extended.
+- [ ] Recover using only one code and a new password, without supplying CIDN.
+  Verify returned CIDN, ten replacement codes, revoked sessions, rejected old
+  password and rejection of every old code. Recovery itself returns no session.
+- [ ] Login using the recovered CIDN/new password. Confirm identity is preserved.
+- [ ] Review automated concurrent login/recovery, stale credential, rollback,
+  migration guard, exact expiry, request validation, throttle/capacity and database
+  outage assertions in `backend/tests/integration/accounts_test.go`.
+- [ ] Logs, metrics and errors contain no passwords, tokens, recovery codes,
+  account identifiers or database credentials. Account responses use `no-store`.
+- [ ] The single `00001_auth_accounts.sql` migration creates all auth tables
+  on a fresh database. Apply, safely roll back while empty, and reapply. A rollback
+  with accounts or unrelated schema objects must fail without removing anything.
+- [ ] Existing databases with the earlier migration history remain untouched;
+  an old schema-only version 1 must not report ready. Review a separate transition
+  if existing data must be retained; do not edit its version history to bypass this.
 
-These race, expiry and negative cases need automated assertions as well as manual
-inspection. Their request shapes are defined by the versioned contract. The integration
-suite constructs standard WebAuthn responses in memory; there is no manual login
-shortcut. Real Android enrollment is still pending native integration.
+Run `make backend-check backend-integration backend-security`. For individual
+integration behavior, use `TEST_RUN` as described in the backend README. Exact
+expiry is tested by controlled timestamps in the isolated database; don't wait a
+week or alter a real account's database manually. Record manual observations
+separately from automated results; these checkboxes are intentionally unchecked.
 
-## Future Android compatibility — Stage 2, not implemented
+## Future Android integration — not implemented
 
-Use a supported physical test phone, the agreed RP/domain/origin/app association,
-and the actual pinned FIDO2 implementation. An emulator or backend fixture alone
-cannot establish compatibility.
+- [ ] Kotlin owns Keystore-protected session storage and backup exclusion.
+- [ ] Session survives app restart until its original seven-day deadline; it is
+  cleared after logout, expiry or server-side revocation. No silent extension.
+- [ ] Passwords/recovery codes are not retained after their intended UI step.
+  Tokens/codes never enter preferences, logs, analytics, crash reports or backups.
+- [ ] Switching devices replaces server authority; the old app returns to login
+  when its next authenticated request is rejected.
+- [ ] Account creation/recovery explains saving CIDN and codes, and handles a
+  lost response without a username-based or administrator bypass.
+- [ ] Validate HTTPS hostname/CA verification and lifecycle behavior on a physical
+  phone. Backend fixtures establish no Android storage/lifecycle acceptance.
 
-- [ ] Registration and login work with required screen-lock/user verification.
-- [ ] Synced/backup-eligible credentials are rejected; unsupported devices report
-  an explicit error and offer no silent software-key fallback.
-- [ ] Cancellation and provider errors return control without enrolling an account
-  or issuing a session unexpectedly.
-- [ ] Restarting the process loses its in-memory session and requires login;
-  private credential material never passes through Flutter.
-- [ ] Backup/restore and transfer do not export the app's credential metadata.
-- [ ] Test key invalidation, screen-lock changes and metadata loss only on a
-  disposable test account/device. Document any inaccessible account; no recovery
-  bypass is expected in Stage 2.
-
-Stage 4 owns product onboarding screens. These Stage 2 native checks do not
-establish a complete onboarding UI or any voice-call behavior.
+The presentation preview still uses its previous local sample IDs and has no
+backend authentication or calling integration. It will be updated separately.
 
 ## Evidence and review
 
@@ -179,4 +186,5 @@ versions, expected result, observed result, and pass/fail/blocked. Keep evidence
 free of credentials and production configuration. Preserve old validation records
 as history; do not relabel their results as a new execution.
 
-Review Stage 2 implementation and this evidence before authorizing Stage 3.
+Review this backend increment and the manual evidence before mobile integration
+or any further identity/security scope.

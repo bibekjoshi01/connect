@@ -2,13 +2,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 
 	"connect.local/api/internal/accounts"
-	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -18,179 +17,6 @@ func New(db *sql.DB) *Repository { return &Repository{db: db} }
 
 var _ accounts.Repository = (*Repository)(nil)
 
-func (r *Repository) SaveCeremony(ctx context.Context, c accounts.Ceremony) error {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	defer tx.Rollback()
-	// Serializes admission across API instances, not only within this process.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(6302212002)`); err != nil {
-		return accounts.ErrUnavailable
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM connect.ceremonies WHERE id IN
-  (SELECT id FROM connect.ceremonies WHERE consumed OR attempts >= 3 OR expires_at <= clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED)`); err != nil {
-		return accounts.ErrUnavailable
-	}
-	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM connect.ceremonies`).Scan(&count); err != nil {
-		return accounts.ErrUnavailable
-	}
-	if count >= 1000 {
-		return accounts.ErrLimited
-	}
-	if c.DeviceID != "" {
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM connect.ceremonies WHERE device_id=$1 AND NOT consumed AND attempts<3 AND expires_at>clock_timestamp()`, c.DeviceID).Scan(&count); err != nil {
-			return accounts.ErrUnavailable
-		}
-		if count >= 3 {
-			return accounts.ErrLimited
-		}
-	}
-	data, err := json.Marshal(c.Data)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	var username, device any
-	if c.Operation == accounts.Registration {
-		username = c.Username
-	}
-	if c.DeviceID != "" {
-		device = c.DeviceID
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO connect.ceremonies(id,operation,username,user_handle,device_id,verifier_session,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.Operation, username, c.UserID, device, data, c.ExpiresAt)
-	if err != nil || tx.Commit() != nil {
-		return accounts.ErrUnavailable
-	}
-	return nil
-}
-
-const deviceSelect = `SELECT d.id,a.id,a.username,a.call_id,d.user_handle,d.credential
- FROM connect.devices d JOIN connect.accounts a ON a.id=d.account_id AND a.active_device_id=d.id `
-
-type scanner interface{ Scan(...any) error }
-
-func scanDevice(row scanner) (accounts.Device, error) {
-	var d accounts.Device
-	var raw []byte
-	err := row.Scan(&d.ID, &d.Profile.AccountID, &d.Profile.Username, &d.Profile.CallID, &d.UserID, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, accounts.ErrUnauthorized
-	}
-	if err != nil || json.Unmarshal(raw, &d.Credential) != nil {
-		return accounts.Device{}, accounts.ErrUnavailable
-	}
-	return d, nil
-}
-func (r *Repository) FindDevice(ctx context.Context, digest []byte) (accounts.Device, error) {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	return scanDevice(r.db.QueryRowContext(ctx, deviceSelect+`WHERE d.auth_handle_digest=$1`, digest))
-}
-func ceremony(ctx context.Context, tx *sql.Tx, id, operation string) (accounts.Ceremony, error) {
-	var c accounts.Ceremony
-	var raw, pending []byte
-	err := tx.QueryRowContext(ctx, `SELECT id,operation,COALESCE(username,''),user_handle,COALESCE(device_id::text,''),verifier_session,expires_at,pending_credential
- FROM connect.ceremonies WHERE id=$1 AND operation=$2 AND NOT consumed AND attempts<3 AND expires_at>clock_timestamp() FOR UPDATE`, id, operation).
-		Scan(&c.ID, &c.Operation, &c.Username, &c.UserID, &c.DeviceID, &raw, &c.ExpiresAt, &pending)
-	if errors.Is(err, sql.ErrNoRows) {
-		return c, accounts.ErrUnauthorized
-	}
-	if err != nil || json.Unmarshal(raw, &c.Data) != nil {
-		return accounts.Ceremony{}, accounts.ErrUnavailable
-	}
-	if len(pending) > 0 {
-		var credential webauthn.Credential
-		if json.Unmarshal(pending, &credential) != nil {
-			return accounts.Ceremony{}, accounts.ErrUnavailable
-		}
-		c.PendingCredential = &credential
-	}
-	return c, nil
-}
-
-// PrepareRegistration transitions a locked ceremony without creating identity
-// rows. The same slot and failure budget are retained, so admission stays bounded.
-func (r *Repository) PrepareRegistration(ctx context.Context, id string, verify func(accounts.Ceremony) (accounts.PreparedRegistration, error)) (accounts.Options, error) {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	defer tx.Rollback()
-	c, err := ceremony(ctx, tx, id, accounts.Registration)
-	if err != nil {
-		return accounts.Options{}, err
-	}
-	proof, err := verify(c)
-	if errors.Is(err, accounts.ErrUnauthorized) {
-		return accounts.Options{}, failed(ctx, tx, id)
-	}
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	data, err := json.Marshal(proof.Data)
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	credential, err := json.Marshal(proof.Credential)
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE connect.ceremonies SET operation=$2,verifier_session=$3,pending_credential=$4,expires_at=$5
- WHERE id=$1 AND operation='registration' AND NOT consumed AND attempts<3 AND expires_at>clock_timestamp()`, id, accounts.RegistrationProof, data, credential, proof.Data.Expires)
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	if n != 1 {
-		return accounts.Options{}, accounts.ErrUnauthorized
-	}
-	if tx.Commit() != nil {
-		return accounts.Options{}, accounts.ErrUnavailable
-	}
-	return accounts.Options{CeremonyID: id, PublicKey: proof.PublicKey}, nil
-}
-func failed(ctx context.Context, tx *sql.Tx, id string) error {
-	return failedAs(ctx, tx, id, accounts.ErrUnauthorized)
-}
-func failedAs(ctx context.Context, tx *sql.Tx, id string, public error) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE connect.ceremonies SET attempts=attempts+1 WHERE id=$1 AND attempts<3`, id); err != nil {
-		return accounts.ErrUnavailable
-	}
-	if tx.Commit() != nil {
-		return accounts.ErrUnavailable
-	}
-	return public
-}
-func consume(ctx context.Context, tx *sql.Tx, id string) error {
-	result, err := tx.ExecContext(ctx, `UPDATE connect.ceremonies SET consumed=true WHERE id=$1 AND NOT consumed AND attempts<3 AND expires_at>clock_timestamp()`, id)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	if n != 1 {
-		return accounts.ErrUnauthorized
-	}
-	return nil
-}
-func insertSession(ctx context.Context, tx *sql.Tx, deviceID string, s accounts.Session) error {
-	digest, err := accounts.Digest(s.Token)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO connect.sessions(digest,device_id,expires_at) VALUES($1,$2,$3)`, digest, deviceID, s.ExpiresAt)
-	return err
-}
 func unique(err error) string {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {
@@ -198,192 +24,316 @@ func unique(err error) string {
 	}
 	return ""
 }
-func (r *Repository) Register(ctx context.Context, id string, verify func(accounts.Ceremony) (accounts.Enrollment, error)) (accounts.Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	for attempt := 0; attempt < 3; attempt++ {
-		s, err, retry := r.register(ctx, id, verify)
-		if !retry {
-			return s, err
-		}
-	}
-	return accounts.Session{}, accounts.ErrUnavailable
-}
-func (r *Repository) register(ctx context.Context, id string, verify func(accounts.Ceremony) (accounts.Enrollment, error)) (accounts.Session, error, bool) {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable, false
-	}
-	defer tx.Rollback()
-	c, err := ceremony(ctx, tx, id, accounts.RegistrationProof)
-	if err != nil {
-		return accounts.Session{}, err, false
-	}
-	e, err := verify(c)
-	if errors.Is(err, accounts.ErrUnauthorized) {
-		return accounts.Session{}, failed(ctx, tx, id), false
-	}
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable, false
-	}
-	d := e.Device
-	raw, err := json.Marshal(d.Credential)
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable, false
-	}
-	if _, err = tx.ExecContext(ctx, "SAVEPOINT enrollment"); err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable, false
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO connect.accounts(id,username,call_id,active_device_id) VALUES($1,$2,$3,$4)`, d.Profile.AccountID, c.Username, d.Profile.CallID, d.ID)
-	if err == nil {
-		_, err = tx.ExecContext(ctx, `INSERT INTO connect.devices(id,account_id,user_handle,credential_id,credential,auth_handle_digest) VALUES($1,$2,$3,$4,$5,$6)`, d.ID, d.Profile.AccountID, c.UserID, d.Credential.ID, raw, e.HandleDigest)
-	}
-	if err == nil {
-		err = insertSession(ctx, tx, d.ID, e.Session)
-	}
-	if err != nil {
-		constraint := unique(err)
-		switch constraint {
-		case "accounts_pkey", "accounts_call_id_key", "devices_pkey", "devices_user_handle_key", "devices_auth_handle_digest_key", "sessions_pkey":
-			return accounts.Session{}, accounts.ErrUnavailable, true
-		case "accounts_username_key", "devices_credential_id_key":
-			// Undo partial writes while retaining the ceremony lock and counting
-			// the failed finish. Never disclose which identifier collided.
-			if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT enrollment"); err != nil {
-				return accounts.Session{}, accounts.ErrUnavailable, false
-			}
-			return accounts.Session{}, failedAs(ctx, tx, id, accounts.ErrConflict), false
-		default:
-			return accounts.Session{}, accounts.ErrUnavailable, false
-		}
-	}
-	if err = consume(ctx, tx, id); err != nil {
-		return accounts.Session{}, err, false
-	}
-	if tx.Commit() != nil {
-		return accounts.Session{}, accounts.ErrUnavailable, false
-	}
-	return e.Session, nil, false
-}
-func (r *Repository) Authenticate(ctx context.Context, id string, verify func(accounts.Ceremony, accounts.Device) (webauthn.Credential, accounts.Session, error)) (accounts.Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	defer tx.Rollback()
-	// Resolve the stable account ID, then lock account before ceremony or session.
-	// A fresh read after that lock checks authority and the latest counter state.
-	var accountID string
-	err = tx.QueryRowContext(ctx, `SELECT d.account_id FROM connect.ceremonies c JOIN connect.devices d ON d.id=c.device_id WHERE c.id=$1`, id).Scan(&accountID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	if accountID != "" {
-		var locked string
-		if tx.QueryRowContext(ctx, `SELECT id FROM connect.accounts WHERE id=$1 FOR UPDATE`, accountID).Scan(&locked) != nil {
-			return accounts.Session{}, accounts.ErrUnavailable
-		}
-	}
-	c, err := ceremony(ctx, tx, id, accounts.Authentication)
-	if err != nil {
-		return accounts.Session{}, err
-	}
-	if c.DeviceID == "" {
-		return accounts.Session{}, failed(ctx, tx, id)
-	}
-	d, err := scanDevice(tx.QueryRowContext(ctx, deviceSelect+`WHERE d.id=$1`, c.DeviceID))
-	if errors.Is(err, accounts.ErrUnauthorized) {
-		return accounts.Session{}, failed(ctx, tx, id)
-	}
-	if err != nil {
-		return accounts.Session{}, err
-	}
-	credential, s, err := verify(c, d)
-	if errors.Is(err, accounts.ErrUnauthorized) {
-		return accounts.Session{}, failed(ctx, tx, id)
-	}
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	raw, err := json.Marshal(credential)
-	if err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	if err = consume(ctx, tx, id); err != nil {
-		return accounts.Session{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE connect.devices SET credential=$2 WHERE id=$1`, d.ID, raw); err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE connect.sessions SET revoked_at=clock_timestamp() WHERE device_id=$1 AND revoked_at IS NULL`, d.ID); err != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	if insertSession(ctx, tx, d.ID, s) != nil || tx.Commit() != nil {
-		return accounts.Session{}, accounts.ErrUnavailable
-	}
-	return s, nil
-}
-func (r *Repository) Profile(ctx context.Context, digest []byte) (accounts.Profile, error) {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	var p accounts.Profile
-	err := r.db.QueryRowContext(ctx, `SELECT a.id,a.username,a.call_id FROM connect.sessions s
- JOIN connect.devices d ON d.id=s.device_id JOIN connect.accounts a ON a.id=d.account_id AND a.active_device_id=d.id
- WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`, digest).Scan(&p.AccountID, &p.Username, &p.CallID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return p, accounts.ErrUnauthorized
-	}
-	if err != nil {
-		return p, accounts.ErrUnavailable
-	}
-	return p, nil
-}
-func (r *Repository) Logout(ctx context.Context, digest []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
-	defer cancel()
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	defer tx.Rollback()
-	var accountID string
-	err = tx.QueryRowContext(ctx, `SELECT d.account_id FROM connect.sessions s JOIN connect.devices d ON d.id=s.device_id WHERE s.digest=$1`, digest).Scan(&accountID)
+func unavailable(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return accounts.ErrUnauthorized
 	}
+	return accounts.ErrUnavailable
+}
+func (r *Repository) transaction(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
+	defer cancel()
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return accounts.ErrUnavailable
 	}
-	var locked string
-	if tx.QueryRowContext(ctx, `SELECT id FROM connect.accounts WHERE id=$1 FOR UPDATE`, accountID).Scan(&locked) != nil {
-		return accounts.ErrUnavailable
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE connect.sessions s SET revoked_at=clock_timestamp()
- FROM connect.devices d,connect.accounts a WHERE s.digest=$1 AND s.device_id=d.id AND a.id=d.account_id
- AND a.active_device_id=d.id AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`, digest)
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return accounts.ErrUnavailable
-	}
-	if n != 1 {
-		return accounts.ErrUnauthorized
+	defer tx.Rollback()
+	if err = fn(ctx, tx); err != nil {
+		return err
 	}
 	if tx.Commit() != nil {
 		return accounts.ErrUnavailable
 	}
 	return nil
 }
+func insertCodes(ctx context.Context, tx *sql.Tx, id string, codes [][]byte) error {
+	for _, digest := range codes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO connect.recovery_codes(digest,account_id) VALUES($1,$2)`, digest, id); err != nil {
+			return accounts.ErrUnavailable
+		}
+	}
+	return nil
+}
+func insertSession(ctx context.Context, tx *sql.Tx, profile accounts.Profile, token, deviceID string) (accounts.Session, error) {
+	digest, err := accounts.Digest(token)
+	if err != nil {
+		return accounts.Session{}, accounts.ErrUnavailable
+	}
+	result := accounts.Session{Token: token, Profile: profile}
+	// One DB timestamp defines both issuance and the absolute seven-day deadline.
+	err = tx.QueryRowContext(ctx, `WITH stamp AS (SELECT clock_timestamp() AS now)
+ INSERT INTO connect.sessions(digest,account_id,device_id,issued_at,expires_at)
+ SELECT $1,$2,$3,now,now+interval '168 hours' FROM stamp RETURNING expires_at`, digest, profile.AccountID, deviceID).Scan(&result.ExpiresAt)
+	if err != nil {
+		return accounts.Session{}, accounts.ErrUnavailable
+	}
+	return result, nil
+}
+func revoke(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE connect.sessions SET revoked_at=clock_timestamp() WHERE account_id=$1 AND revoked_at IS NULL`, id)
+	if err != nil {
+		return accounts.ErrUnavailable
+	}
+	return nil
+}
+func replaceCodes(ctx context.Context, tx *sql.Tx, id string, codes [][]byte) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connect.recovery_codes WHERE account_id=$1`, id); err != nil {
+		return accounts.ErrUnavailable
+	}
+	return insertCodes(ctx, tx, id, codes)
+}
+func (r *Repository) Register(ctx context.Context, e accounts.Enrollment) (accounts.Session, error) {
+	var result accounts.Session
+	err := r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO connect.accounts(id,username,cidn,password_salt,password_hash) VALUES($1,$2,$3,$4,$5)`, e.Profile.AccountID, e.Profile.Username, e.Profile.CIDN, e.Password.Salt, e.Password.Hash)
+		if err != nil {
+			switch unique(err) {
+			case "accounts_username_key":
+				return accounts.ErrConflict
+			case "accounts_pkey", "accounts_cidn_key":
+				return accounts.ErrIdentifierCollision
+			default:
+				return accounts.ErrUnavailable
+			}
+		}
+		if err = insertCodes(ctx, tx, e.Profile.AccountID, e.Codes); err != nil {
+			return err
+		}
+		result, err = insertSession(ctx, tx, e.Profile, e.Token, e.DeviceID)
+		return err
+	})
+	if err != nil {
+		return accounts.Session{}, err
+	}
+	return result, nil
+}
+
+const credentialColumns = `a.id,a.username,a.cidn,a.password_salt,a.password_hash,a.credential_version`
+
+type scanner interface{ Scan(...any) error }
+
+func scanCredential(row scanner) (accounts.Credential, error) {
+	var c accounts.Credential
+	err := row.Scan(&c.Profile.AccountID, &c.Profile.Username, &c.Profile.CIDN, &c.Password.Salt, &c.Password.Hash, &c.Version)
+	if err != nil {
+		return accounts.Credential{}, unavailable(err)
+	}
+	return c, nil
+}
+func (r *Repository) Credentials(ctx context.Context, cidn string) (accounts.Credential, error) {
+	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
+	defer cancel()
+	return scanCredential(r.db.QueryRowContext(ctx, `SELECT `+credentialColumns+` FROM connect.accounts a WHERE a.cidn=$1`, cidn))
+}
+func lockAccount(ctx context.Context, tx *sql.Tx, id string) (accounts.Credential, error) {
+	return scanCredential(tx.QueryRowContext(ctx, `SELECT `+credentialColumns+` FROM connect.accounts a WHERE a.id=$1 FOR UPDATE`, id))
+}
+func sameCredential(a, b accounts.Credential) bool {
+	return a.Profile.AccountID == b.Profile.AccountID && a.Version == b.Version && bytes.Equal(a.Password.Salt, b.Password.Salt) && bytes.Equal(a.Password.Hash, b.Password.Hash)
+}
+func (r *Repository) Login(ctx context.Context, expected accounts.Credential, token, deviceID string) (accounts.Session, error) {
+	var result accounts.Session
+	err := r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		current, err := lockAccount(ctx, tx, expected.Profile.AccountID)
+		if err != nil {
+			return err
+		}
+		if !sameCredential(current, expected) {
+			return accounts.ErrUnauthorized
+		}
+		if err = revoke(ctx, tx, current.Profile.AccountID); err != nil {
+			return err
+		}
+		result, err = insertSession(ctx, tx, current.Profile, token, deviceID)
+		return err
+	})
+	if err != nil {
+		return accounts.Session{}, err
+	}
+	return result, nil
+}
+
+const liveSession = `s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`
+
+func scanProfile(row scanner) (accounts.Profile, error) {
+	var p accounts.Profile
+	if err := row.Scan(&p.AccountID, &p.Username, &p.CIDN); err != nil {
+		return p, unavailable(err)
+	}
+	return p, nil
+}
+func (r *Repository) Profile(ctx context.Context, digest []byte) (accounts.Profile, error) {
+	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
+	defer cancel()
+	return scanProfile(r.db.QueryRowContext(ctx, `SELECT a.id,a.username,a.cidn FROM connect.sessions s JOIN connect.accounts a ON a.id=s.account_id WHERE `+liveSession, digest))
+}
+
+// Resolve account without locking a session, then lock account FIRST. Login,
+// logout, recovery and all authenticated mutations share this lock order.
+func lockSessionAccount(ctx context.Context, tx *sql.Tx, digest []byte) (accounts.Credential, error) {
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT account_id FROM connect.sessions WHERE digest=$1`, digest).Scan(&id); err != nil {
+		return accounts.Credential{}, unavailable(err)
+	}
+	c, err := lockAccount(ctx, tx, id)
+	if err != nil {
+		return c, err
+	}
+	var valid bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM connect.sessions s WHERE `+liveSession+`)`, digest).Scan(&valid); err != nil {
+		return c, accounts.ErrUnavailable
+	}
+	if !valid {
+		return c, accounts.ErrUnauthorized
+	}
+	return c, nil
+}
+func (r *Repository) Rename(ctx context.Context, digest []byte, username string) (accounts.Profile, error) {
+	var result accounts.Profile
+	err := r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		c, err := lockSessionAccount(ctx, tx, digest)
+		if err != nil {
+			return err
+		}
+		result = c.Profile
+		result.Username = username
+		_, err = tx.ExecContext(ctx, `UPDATE connect.accounts SET username=$2 WHERE id=$1`, result.AccountID, username)
+		if unique(err) == "accounts_username_key" {
+			return accounts.ErrConflict
+		}
+		if err != nil {
+			return accounts.ErrUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return accounts.Profile{}, err
+	}
+	return result, nil
+}
+func (r *Repository) Logout(ctx context.Context, digest []byte) error {
+	return r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := lockSessionAccount(ctx, tx, digest)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE connect.sessions SET revoked_at=clock_timestamp() WHERE digest=$1`, digest); err != nil {
+			return accounts.ErrUnavailable
+		}
+		return nil
+	})
+}
+func updatePassword(ctx context.Context, tx *sql.Tx, id string, secret accounts.PasswordHash) error {
+	_, err := tx.ExecContext(ctx, `UPDATE connect.accounts SET password_salt=$2,password_hash=$3,credential_version=credential_version+1 WHERE id=$1`, id, secret.Salt, secret.Hash)
+	if err != nil {
+		return accounts.ErrUnavailable
+	}
+	return nil
+}
+func (r *Repository) ChangePassword(ctx context.Context, digest []byte, expected accounts.Credential, secret accounts.PasswordHash) error {
+	return r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		current, err := lockSessionAccount(ctx, tx, digest)
+		if err != nil {
+			return err
+		}
+		if !sameCredential(current, expected) {
+			return accounts.ErrUnauthorized
+		}
+		if err = updatePassword(ctx, tx, current.Profile.AccountID, secret); err != nil {
+			return err
+		}
+		return revoke(ctx, tx, current.Profile.AccountID)
+	})
+}
+func (r *Repository) ReplaceCodes(ctx context.Context, digest []byte, expected accounts.Credential, codes [][]byte) error {
+	return r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		current, err := lockSessionAccount(ctx, tx, digest)
+		if err != nil {
+			return err
+		}
+		if !sameCredential(current, expected) {
+			return accounts.ErrUnauthorized
+		}
+		return replaceCodes(ctx, tx, current.Profile.AccountID, codes)
+	})
+}
+func (r *Repository) RecoveryProfile(ctx context.Context, digest []byte) (accounts.Profile, error) {
+	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
+	defer cancel()
+	return scanProfile(r.db.QueryRowContext(ctx, `SELECT a.id,a.username,a.cidn FROM connect.recovery_codes c JOIN connect.accounts a ON a.id=c.account_id WHERE c.digest=$1`, digest))
+}
+func (r *Repository) Recover(ctx context.Context, digest []byte, expected accounts.Profile, secret accounts.PasswordHash, codes [][]byte) error {
+	return r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		current, err := lockAccount(ctx, tx, expected.AccountID)
+		if err != nil {
+			return err
+		}
+		var valid bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM connect.recovery_codes WHERE digest=$1 AND account_id=$2)`, digest, current.Profile.AccountID).Scan(&valid); err != nil {
+			return accounts.ErrUnavailable
+		}
+		if !valid {
+			return accounts.ErrUnauthorized
+		}
+		if err = updatePassword(ctx, tx, current.Profile.AccountID, secret); err != nil {
+			return err
+		}
+		if err = replaceCodes(ctx, tx, current.Profile.AccountID, codes); err != nil {
+			return err
+		}
+		return revoke(ctx, tx, current.Profile.AccountID)
+	})
+}
+func (r *Repository) Admit(ctx context.Context, digest []byte, limit int) error {
+	if limit < 1 || limit > 10 || len(digest) != 32 {
+		return accounts.ErrInvalid
+	}
+	return r.transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		// Bounded, shared admission for known AND unknown identifiers. No per-process
+		// bypass and no unbounded attacker-controlled bucket table.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(6302212004)`); err != nil {
+			return accounts.ErrUnavailable
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM connect.auth_limits WHERE digest IN (SELECT digest FROM connect.auth_limits WHERE expires_at<=clock_timestamp() LIMIT 1000)`); err != nil {
+			return accounts.ErrUnavailable
+		}
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM connect.auth_limits`).Scan(&count); err != nil {
+			return accounts.ErrUnavailable
+		}
+		var attempts int
+		var expired bool
+		err := tx.QueryRowContext(ctx, `SELECT attempts,expires_at<=clock_timestamp() FROM connect.auth_limits WHERE digest=$1`, digest).Scan(&attempts, &expired)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return accounts.ErrUnavailable
+		}
+		if attempts >= limit && !expired {
+			return accounts.ErrLimited
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			if count >= 10000 {
+				return accounts.ErrLimited
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO connect.auth_limits(digest,attempts,expires_at) VALUES($1,1,clock_timestamp()+interval '1 minute')`, digest)
+		} else if expired {
+			// Cleanup is bounded, so this particular expired row may survive a
+			// sweep. Reset it here rather than extending the effective lockout.
+			_, err = tx.ExecContext(ctx, `UPDATE connect.auth_limits SET attempts=1,expires_at=clock_timestamp()+interval '1 minute' WHERE digest=$1`, digest)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE connect.auth_limits SET attempts=attempts+1 WHERE digest=$1`, digest)
+		}
+		if err != nil {
+			return accounts.ErrUnavailable
+		}
+		return nil
+	})
+}
 func (r *Repository) Cleanup(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, accounts.OperationTimeout)
 	defer cancel()
 	for _, query := range []string{
-		`DELETE FROM connect.ceremonies WHERE id IN (SELECT id FROM connect.ceremonies WHERE consumed OR attempts>=3 OR expires_at<=clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
 		`DELETE FROM connect.sessions WHERE digest IN (SELECT digest FROM connect.sessions WHERE expires_at<=clock_timestamp() OR revoked_at IS NOT NULL LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
+		`DELETE FROM connect.auth_limits WHERE digest IN (SELECT digest FROM connect.auth_limits WHERE expires_at<=clock_timestamp() LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
 	} {
 		if _, err := r.db.ExecContext(ctx, query); err != nil {
 			return accounts.ErrUnavailable

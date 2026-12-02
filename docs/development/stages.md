@@ -1,20 +1,24 @@
 # Stage boundaries
 
-Current stage: **2 — backend implemented and automated checks passed; awaiting
-human review and native integration**.
-Stage 1 was accepted on 2026-10-28. On 2026-11-18 the reviewer approved the
-[Stage 2 backend design](stage-2.md) by directing implementation in response to
-the explicit security-design approval request. Registration, device WebAuthn
-authentication, profile access and revocable sessions are now implemented.
-QA corrections require a standard signed enrollment proof before the first
-session, patch Go to 1.26.11 and add CI vulnerability scanning. The reviewer has
-requested mobile UI/UX work next, with integration afterward; later identity and
-calling implementation remains gated.
-See [implementation and validation](stage-2-results.md) and the
-[manual acceptance checklist](manual-testing.md).
+Current backend increment: **password/CIDN v2 APIs implemented; automated checks passed;
+manual acceptance and mobile integration pending**.
 
-Android authentication integration remains unimplemented: RP/domain/origin/app
-association and physical-device compatibility must be resolved before that work.
+Stage 1 was accepted on 2026-10-28; the earlier WebAuthn Stage 2 backend was
+approved on 2026-11-18. Its [design](stage-2.md) and [results](stage-2-results.md)
+remain historical records. On 2026-12-02 the reviewer explicitly directed backend
+API implementation/testing after specifying password/CIDN login, username changes,
+seven-day persistence, automatic replacement of the old device and code-only
+recovery. This authorizes the narrow recovery/revocation scope within the
+[replacement design and approval record](password-auth.md). It supersedes the old
+WebAuthn/native prerequisites and delayed-recovery proposal for these flows;
+it does not authorize other transfer, directory, calling or media security work.
+
+The shared contract is `contracts/rest/accounts-v2.openapi.yaml`. At the reviewer's
+request, migrations are consolidated into the single fresh-database baseline
+`00001_auth_accounts.sql` (version 1). Existing migration histories require a
+separate transition; no existing database is automatically reset. Android session
+persistence/UI integration is not implemented and requires backend review first.
+
 On 2026-11-19 the reviewer authorized a minimal Flutter UI/UX preview ahead of
 integration: welcome, local profile setup, calls, Call ID entry, call controls
 preview and appearance settings. It has no backend, credential, audio or calling
@@ -29,8 +33,9 @@ keypad, bundled Inter typography, call-state scenarios, and settings/help/privac
 pages. These are in-memory UI interactions only; no authentication, real calling, permissions or media work
 is introduced. See the [mobile README](../../mobile-app/README.md) for the screen inventory.
 
-Review Stage 2 before Stage 3; recovery, transfer, signaling, calling and media
-security remain outside this increment.
+Review the current backend and manual results before mobile integration or further
+identity scope. The historical stage sequence below still gates later calling
+and media work; the explicitly approved code-recovery subset is now included.
 
 ## Stage 1 implementation and review
 

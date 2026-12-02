@@ -1,5 +1,10 @@
 # Stage 2 — accounts and device authentication
 
+> Historical WebAuthn design/results. Superseded for current account APIs on
+> 2026-12-02 by [password/CIDN v2](password-auth.md). The checks recorded below
+> describe the earlier implementation, not validation of the replacement.
+
+
 Status: **backend design approved and implemented on 2026-11-18; automated
 backend checks passed, manual/native acceptance pending**.
 Prepared 2026-10-28 following the reviewer's Stage 1 acceptance and request to

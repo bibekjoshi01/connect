@@ -1,8 +1,8 @@
 package accounts
 
 import (
+	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +42,7 @@ func TestStrictJSON(t *testing.T) {
 	for _, body := range []string{
 		`{"username":"alice","username":"bob"}`, `{"Username":"alice"}`, `{"username":"alice","extra":true}`,
 		`{"username":null}`, `{"username":"alice"} {}`, `[]`, `null`, `{"username":123}`, strings.Repeat(" ", 32769),
-		`{"username":{"nested":1,"nested":2}}`,
+		`{"username":{"nested":1,"nested":2}}`, string([]byte{'{', '"', 'u', '"', ':', '"', 0xff, '"', '}'}),
 	} {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -55,10 +55,7 @@ func TestStrictJSON(t *testing.T) {
 	}
 }
 func TestHTTPSAndBearerBoundaries(t *testing.T) {
-	service, err := New(nil, "connect.test", []string{"https://connect.test"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := New(nil)
 	mux := http.NewServeMux()
 	service.RegisterRoutes(mux)
 	for _, tc := range []struct {
@@ -66,8 +63,8 @@ func TestHTTPSAndBearerBoundaries(t *testing.T) {
 		tls        bool
 		want       int
 	}{
-		{"/v1/me", "", false, 400}, {"/v1/me", "", true, 401}, {"/v1/me", "Bearer invalid", true, 401},
-		{"/v1/me?token=never-accepted", "", true, 400},
+		{"/v2/me", "", false, 400}, {"/v2/me", "", true, 401}, {"/v2/me", "Bearer invalid", true, 401},
+		{"/v2/me?token=never-accepted", "", true, 400},
 	} {
 		r := httptest.NewRequest("GET", tc.path, nil)
 		if tc.tls {
@@ -110,23 +107,23 @@ func TestSourceLimiterAndEviction(t *testing.T) {
 	}
 }
 func TestVerificationConcurrencyBound(t *testing.T) {
-	a := httpAPI{verify: make(chan struct{}, 8)}
+	s := New(nil)
 	for i := 0; i < 8; i++ {
-		a.verify <- struct{}{}
+		if err := s.acquire(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, path := range []string{"/v1/authentication/finish", "/v1/accounts/registration/finish", "/v1/accounts/registration/proof"} {
-		r := httptest.NewRequest("POST", "https://connect.test"+path, strings.NewReader(`{}`))
-		r.RemoteAddr = "127.0.0.1:1234"
-		w := httptest.NewRecorder()
-		a.ServeHTTP(w, r)
-		if w.Code != 429 {
-			t.Fatal("excess verification work was admitted")
-		}
-		var body map[string]string
-		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if body["error"] != "rate_limited" {
-			t.Fatal("unexpected concurrency response")
-		}
+	if err := s.acquire(context.Background()); !errors.Is(err, ErrLimited) {
+		t.Fatal("excess KDF work admitted")
+	}
+	s.release()
+	if err := s.acquire(context.Background()); err != nil {
+		t.Fatal("slot not released")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.acquire(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("canceled work admitted")
 	}
 }
 
@@ -138,14 +135,14 @@ func TestDependencyErrorsAreRedacted(t *testing.T) {
 	}
 }
 func TestForwardedSourceIsNotTrusted(t *testing.T) {
-	service, _ := New(nil, "connect.test", []string{"https://connect.test"}, nil)
-	api := &httpAPI{service: service, verify: make(chan struct{}, 8)}
+	service := New(nil)
+	api := &httpAPI{service: service}
 	for i := 0; i < 5; i++ {
 		if !api.limiter.allow("127.0.0.1", 0, time.Now()) {
 			t.Fatal("unexpected limiter admission")
 		}
 	}
-	r := httptest.NewRequest("POST", "https://connect.test/v1/accounts/registration/options", strings.NewReader(`{"username":"alice"}`))
+	r := httptest.NewRequest("POST", "https://connect.test/v2/accounts", strings.NewReader(`{"username":"alice"}`))
 	r.RemoteAddr = "127.0.0.1:1234"
 	r.Header.Set("X-Forwarded-For", "192.0.2.1")
 	r.Header.Set("Content-Type", "application/json")

@@ -65,10 +65,7 @@ func run(logger *slog.Logger) error {
 	var registerRoutes func(*http.ServeMux)
 	var accountService *accounts.Service
 	if authConfig.Enabled {
-		accountService, err = accounts.New(accountspg.New(db), authConfig.RPID, authConfig.Origins, authConfig.AndroidOrigins)
-		if err != nil {
-			return err
-		}
+		accountService = accounts.New(accountspg.New(db))
 		registerRoutes = accountService.RegisterRoutes
 	}
 	srv := httpserver.New(cfg.ListenAddr, httpserver.Options{

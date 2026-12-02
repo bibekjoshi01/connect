@@ -116,11 +116,6 @@ func TestPostgresFoundation(t *testing.T) {
 	})
 
 	t.Run("rollback protects application objects", func(t *testing.T) {
-		for version := migrations.LatestVersion; version > 1; version-- {
-			if _, err := provider.Down(ctx); err != nil {
-				t.Fatal(err)
-			}
-		} // Empty Stage 2 schema increments.
 
 		if _, err := db.ExecContext(ctx, "CREATE TABLE connect.qa_guard (id integer)"); err != nil {
 			t.Fatal(err)
@@ -129,8 +124,11 @@ func TestPostgresFoundation(t *testing.T) {
 			t.Fatal("rollback deleted nonempty application namespace")
 		}
 		version, err := provider.GetDBVersion(ctx)
-		if err != nil || version != 1 {
+		if err != nil || version != migrations.LatestVersion {
 			t.Fatal("failed rollback changed migration version")
+		}
+		if err := database.Ready(ctx, db, migrations.LatestVersion); err != nil {
+			t.Fatal("failed rollback removed auth tables")
 		}
 		if _, err := db.ExecContext(ctx, "DROP TABLE connect.qa_guard"); err != nil {
 			t.Fatal(err)
@@ -146,6 +144,29 @@ func TestPostgresFoundation(t *testing.T) {
 	if err := database.Ready(ctx, db, migrations.LatestVersion); err == nil {
 		t.Fatal("rolled-back database reported ready")
 	}
+	t.Run("old version one does not imply auth readiness", func(t *testing.T) {
+		// Reproduce the old schema-only migration's version collision. The
+		// consolidated file is a fresh baseline, never an automatic rebase.
+		execSQL(t, db, `CREATE SCHEMA connect`)
+		execSQL(t, db, `CREATE TABLE connect.legacy_guard (id integer PRIMARY KEY)`)
+		execSQL(t, db, `INSERT INTO connect.legacy_guard VALUES(1)`)
+		execSQL(t, db, `INSERT INTO public.goose_db_version(version_id,is_applied) VALUES(1,true)`)
+		if err := database.Ready(ctx, db, migrations.LatestVersion); err == nil {
+			t.Fatal("legacy schema-only database reported auth readiness")
+		}
+		applied, err := provider.Up(ctx)
+		if err != nil || len(applied) != 0 {
+			t.Fatal("baseline attempted to rewrite existing version-one database")
+		}
+		if countSQL(t, db, `SELECT count(*) FROM connect.legacy_guard`) != 1 {
+			t.Fatal("existing data was changed")
+		}
+		// Remove only synthetic fixtures from this disposable test database.
+		execSQL(t, db, `DROP TABLE connect.legacy_guard`)
+		execSQL(t, db, `DROP SCHEMA connect RESTRICT`)
+		execSQL(t, db, `DELETE FROM public.goose_db_version WHERE version_id=1`)
+	})
+
 	var workers sync.WaitGroup
 	errors := make(chan error, 2)
 	for i := 0; i < 2; i++ {

@@ -1,5 +1,10 @@
 # Stage 2 backend implementation
 
+> Historical WebAuthn design/results. Superseded for current account APIs on
+> 2026-12-02 by [password/CIDN v2](password-auth.md). The checks recorded below
+> describe the earlier implementation, not validation of the replacement.
+
+
 The reviewer approved the backend design on 2026-11-18, then requested that the
 app be developed and run afterward. This increment implements that backend
 scope. It does not claim an Android login flow or completion of native Stage 2

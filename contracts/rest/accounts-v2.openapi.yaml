@@ -1,0 +1,290 @@
+openapi: 3.0.3
+info:
+  title: Connect password and CIDN accounts
+  version: 2.0.0
+  description: |
+    HTTPS-only backend API. CIDN is permanent; username is renameable.
+    Login replaces the previous session. Sessions expire absolutely after seven days.
+    Recovery needs a recovery code and new password, never a CIDN or active session.
+    Recovery returns CIDN and new codes, revokes all sessions and requires normal login.
+    All responses carry Cache-Control no-store. No credentials belong in query strings.
+    Unknown/duplicate/missing/null JSON fields, invalid UTF-8 and bodies over 32 KiB
+    are rejected. /v1 account routes are retired. Operational endpoints are unchanged.
+    See docs/development/password-auth.md for limits, normalization and migration policy.
+servers:
+  - url: https://localhost:8443
+security:
+  - bearerAuth: []
+paths:
+  /v2/accounts:
+    post:
+      operationId: registerAccount
+      security: []
+      description: Creates an account, first session and ten recovery codes. Save codes now; they cannot be read back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: {$ref: '#/components/schemas/Username'}
+                password: {$ref: '#/components/schemas/Password'}
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Session'}
+                  - type: object
+                    required: [recovery_codes]
+                    properties:
+                      recovery_codes: {$ref: '#/components/schemas/RecoveryCodes'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/sessions:
+    post:
+      operationId: login
+      security: []
+      description: Atomically revokes previous sessions after successful CIDN/password verification. Failed login never revokes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cidn, password]
+              properties:
+                cidn: {$ref: '#/components/schemas/CIDN'}
+                password: {type: string, maxLength: 128, writeOnly: true}
+      responses:
+        '200':
+          description: Signed in; token expiry is database issue time plus 168 hours
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/me:
+    get:
+      operationId: getProfile
+      responses:
+        '200':
+          description: Current profile, with unchanged absolute session expiry
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    patch:
+      operationId: renameUsername
+      description: ASCII case-folded; old username becomes available. CIDN cannot be changed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username: {$ref: '#/components/schemas/Username'}
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Profile'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/sessions/current:
+    delete:
+      operationId: logout
+      responses:
+        '204': {description: Current session revoked}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/recovery:
+    post:
+      operationId: recoverAccount
+      security: []
+      description: |
+        A code alone identifies and authorizes recovery; CIDN is not required.
+        Atomically resets password, replaces the whole code set and revokes all
+        sessions. Does not log in. Old/replayed codes return generic unauthorized.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [recovery_code, new_password]
+              properties:
+                recovery_code: {$ref: '#/components/schemas/RecoveryCode'}
+                new_password: {$ref: '#/components/schemas/Password'}
+      responses:
+        '200':
+          description: Save replacement codes; use returned CIDN and new password to log in
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [cidn, recovery_codes]
+                properties:
+                  cidn: {$ref: '#/components/schemas/CIDN'}
+                  recovery_codes: {$ref: '#/components/schemas/RecoveryCodes'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/me/password:
+    post:
+      operationId: changePassword
+      description: Current password and session required. Revokes all sessions; recovery codes remain valid. Log in again afterward.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string, maxLength: 128, writeOnly: true}
+                new_password: {$ref: '#/components/schemas/Password'}
+      responses:
+        '204': {description: Password changed; all sessions revoked}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v2/me/recovery-codes:
+    post:
+      operationId: replaceRecoveryCodes
+      description: Current password and session required. Replaces all old codes; session expiry does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password]
+              properties:
+                current_password: {type: string, maxLength: 128, writeOnly: true}
+      responses:
+        '200':
+          description: Save new codes; old codes are invalid immediately
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_codes]
+                properties:
+                  recovery_codes: {$ref: '#/components/schemas/RecoveryCodes'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Canonical unpadded base64url of 32 random bytes, supplied only in Authorization header
+  schemas:
+    CIDN:
+      type: string
+      pattern: '^[0-9]{10}$'
+      minLength: 10
+      maxLength: 10
+      description: Permanent server-assigned unique number; all ten repeated-digit values are forbidden; leading zeros allowed
+    Username:
+      type: string
+      minLength: 3
+      maxLength: 32
+      pattern: '^[A-Za-z][A-Za-z0-9_]{2,31}$'
+      description: Stored lowercase; unique; renameable
+    Password:
+      type: string
+      minLength: 15
+      maxLength: 128
+      writeOnly: true
+      description: NFC normalized; spaces preserved; rejects common passwords and account username/CIDN; no composition rule
+    RecoveryCode:
+      type: string
+      pattern: '^([A-Fa-f0-9]{32}|[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{8}){3})$'
+      writeOnly: true
+    RecoveryCodes:
+      type: array
+      minItems: 10
+      maxItems: 10
+      uniqueItems: true
+      items: {type: string, pattern: '^[a-f0-9]{8}(-[a-f0-9]{8}){3}$'}
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [account_id, username, cidn]
+      properties:
+        account_id: {type: string, format: uuid}
+        username: {$ref: '#/components/schemas/Username'}
+        cidn: {$ref: '#/components/schemas/CIDN'}
+    Session:
+      type: object
+      required: [token, expires_at, profile]
+      properties:
+        token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        expires_at: {type: string, format: date-time}
+        profile: {$ref: '#/components/schemas/Profile'}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, https_required, unauthorized, conflict, rate_limited, unavailable]
+  responses:
+    Invalid:
+      description: Malformed request, invalid field/password policy, or HTTPS required
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: Generic invalid credentials, expired/revoked session or used/unknown recovery code
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Username unavailable
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Limited:
+      description: Rate or concurrency/capacity limit reached; retry later
+      headers:
+        Retry-After: {schema: {type: string}, description: Seconds before retry; currently 60}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unavailable:
+      description: Dependency unavailable or operation deadline reached; no internal details disclosed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}

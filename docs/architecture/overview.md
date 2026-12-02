@@ -1,12 +1,11 @@
 # Architecture review — Stage 0
 
-Status: Stage 1 reviewed on 2026-10-28. The reviewer approved the
-[Stage 2 backend authentication design](../development/stage-2.md) on 2026-11-18;
-its backend implementation is described in [Stage 2 results](../development/stage-2-results.md).
-Android integration is still pending. Recovery and media-security proposals
-still require their own approval before implementation.
-The repository was empty. No existing Account & Identity specification was found.
-The supplied project requirements remain authoritative.
+Status: Stage 1 reviewed on 2026-10-28. The previous WebAuthn backend was
+approved/implemented on 2026-11-18. On 2026-12-02 the reviewer authorized its
+replacement with the [password/CIDN backend](../development/password-auth.md),
+including code-only recovery and automated tests. Manual/mobile acceptance is
+pending. This supersedes the former passwordless and delayed-recovery policies
+for account authentication only; media security remains separately gated.
 
 ## Technology choices
 
@@ -22,9 +21,10 @@ The supplied project requirements remain authoritative.
 - Go: standard-library HTTP process in a modular monolith; no framework required.
   `connect.local/api` is a local module name, not an internet domain dependency.
 - PostgreSQL: bounded pgx/database/sql connectivity, explicit Goose migrations,
-  and read-only dependency readiness. The first migration creates only the
-  application namespace; Stage 2 adds account/device/ceremony/session tables.
-  Recovery tables remain deferred.
+  and read-only dependency readiness. The single `00001_auth_accounts.sql`
+  migration creates the schema, password accounts, sessions, recovery codes and
+  bounded shared throttle buckets on a fresh database. Earlier migration histories
+  require a separate reviewed transition; existing data is not automatically reset.
 - Redis: optional local Compose profile. Its production use must be justified
   (e.g. bounded ephemeral coordination/rate limiting); it cannot be the source of
   truth for device revocation. Not connected to the API yet.
@@ -52,9 +52,10 @@ account database, or backend dependency. The bridge and packaging are deferred.
 
 `backend/cmd/api` composes configuration and HTTP transport. The accounts
 module owns its repository interface; its PostgreSQL adapter implements it.
-Device authentication uses the pinned WebAuthn verifier, without a media-engine
-dependency. Account routes require explicit RP configuration and HTTPS; their
-sessions and active-device authority are checked in PostgreSQL on every request.
+Password authentication uses pinned Argon2id, without a media-engine dependency.
+Account routes require explicit enablement and HTTPS; session expiry/revocation
+are checked in PostgreSQL on every request. Account locks and a unique session
+index enforce atomic replacement of the previous session on successful login.
 Future domain modules follow the same storage ownership boundary.
 REST and authenticated WebSockets form the control plane. Direct UDP/TURN carries
 encrypted media; the server and relay must never obtain media decryption keys.
@@ -66,13 +67,15 @@ pooling, migration locking, error redaction and operational endpoint boundaries.
 
 ## Identity invariants carried forward
 
-Immutable internal account ID; unique username; random permanent Call ID; exactly
-one active trusted device; device-bound private authentication key remains on the
-device. No mandatory SIM, email, SMS, or password. Enrollment verifies proof of
-possession. Challenge-response uses bounded, expiring, single-use challenges and
-revocable sessions. Transfer/recovery atomically replace the active device and
-revoke old sessions. Recovery delay, provisionally 12–24 hours, is configurable
-and cancellable by the trusted device. No administrator takeover bypass.
+Immutable internal account ID; renameable unique username; random permanent
+unique ten-digit CIDN excluding all-identical digits. Registration uses a password;
+login uses CIDN/password. Exactly one active session, seven-day absolute expiry,
+atomic replacement on successful login. Ten single-use recovery codes authorize
+password reset without knowing CIDN; successful reset returns CIDN/new codes and
+revokes every session. No SIM/email/SMS or administrator recovery bypass.
+Bearer-session authority does not prove physical device possession. Mobile
+persistence must be Keystore-protected behind Kotlin interfaces; it is not yet
+integrated. Account authentication does not establish future E2EE peer identity.
 
 ## Risks and approval gates
 
@@ -80,7 +83,7 @@ and cancellable by the trusted device. No administrator takeover bypass.
   jitter, loss, NAT, congestion, battery, and Android lifecycle require real-device
   measurements. No WebRTC engine is allowed.
 - App-to-app lookup needs abuse prevention without turning random Call IDs into
-  an account enumeration API. Stage 2 account/Call ID formats are approved; public lookup remains deferred.
+  an account enumeration API. Numeric CIDN allocation is approved; public lookup remains deferred.
 - An untrusted signaling server can substitute first-contact identity keys unless
   users authenticate them independently. See `../security/review-gates.md`.
 - Android force-stop, disabled notifications, OEM restrictions, and unavailable

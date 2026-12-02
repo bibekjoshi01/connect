@@ -46,15 +46,22 @@ func WaitAvailable(ctx context.Context, db *sql.DB, attemptTimeout time.Duration
 	}
 }
 
-// Ready is read-only. It fails closed on connection errors or missing migrations.
+// Ready is read-only. Check the baseline tables as well as the version: the old
+// schema-only migration also used version 1 and must never report auth readiness.
 func Ready(ctx context.Context, db *sql.DB, expectedVersion int64) error {
 	var version int64
-	var namespaceExists bool
-	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id), 0), to_regnamespace('connect') IS NOT NULL FROM public.goose_db_version WHERE is_applied`).Scan(&version, &namespaceExists)
+	var authSchemaExists bool
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id), 0),
+  to_regnamespace('connect') IS NOT NULL
+  AND to_regclass('connect.accounts') IS NOT NULL
+  AND to_regclass('connect.sessions') IS NOT NULL
+  AND to_regclass('connect.recovery_codes') IS NOT NULL
+  AND to_regclass('connect.auth_limits') IS NOT NULL
+ FROM public.goose_db_version WHERE is_applied`).Scan(&version, &authSchemaExists)
 	if err != nil {
 		return errors.New("PostgreSQL readiness unavailable")
 	}
-	if version != expectedVersion || !namespaceExists {
+	if version != expectedVersion || !authSchemaExists {
 		return errors.New("PostgreSQL schema is not current")
 	}
 	return nil

@@ -3,7 +3,8 @@
 An Android-first app-to-app voice project with a Flutter app, Go backend and
 portable C++ engine. The mobile app and backend are built and run separately.
 
-Currently, the backend supports accounts and device authentication. The mobile
+Currently, the backend supports password/CIDN accounts, seven-day sessions and
+recovery codes through its [v2 API](contracts/rest/accounts-v2.openapi.yaml). The mobile
 app has a local UI preview; account integration and calling are still pending.
 
 ## Repository structure
@@ -59,7 +60,7 @@ The generated `.env` contains local credentials and must stay out of Git.
 ## Checks
 
 ```bash
-make backend-check backend-integration
+make backend-check backend-integration backend-security
 make mobile-check
 make native-test
 ```

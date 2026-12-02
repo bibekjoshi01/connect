@@ -1,139 +1,103 @@
-// Package accounts owns enrollment, device authentication and revocable sessions.
+// Package accounts owns password authentication, recovery and revocable sessions.
 // It has no dependency on the mobile app or media engine.
 package accounts
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/go-webauthn/webauthn/protocol"
-	"github.com/go-webauthn/webauthn/protocol/webauthncose"
-	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
 )
 
 var (
 	ErrInvalid      = errors.New("invalid_request")
 	ErrUnauthorized = errors.New("unauthorized")
-	ErrConflict     = errors.New("registration_conflict")
+	ErrConflict     = errors.New("conflict")
 	ErrLimited      = errors.New("rate_limited")
 	ErrUnavailable  = errors.New("unavailable")
 )
 
 const (
-	Registration      = "registration"
-	RegistrationProof = "registration_proof"
-	Authentication    = "authentication"
-	CeremonyTTL       = 2 * time.Minute
-	SessionTTL        = 15 * time.Minute
+	SessionTTL        = 7 * 24 * time.Hour
 	OperationTimeout  = 2 * time.Second
+	RequestTimeout    = 10 * time.Second
+	RecoveryCodeCount = 10
 )
 
-// Repository is owned by this module. Finish callbacks run under database locks
-// against the current credential; no stale verification result can rotate a session.
-// Unauthorized callbacks count a failed attempt, without committing other changes.
+// Repository is module-owned. Mutations recheck session and credential authority
+// under an account lock. KDF work must never run inside database transactions.
 type Repository interface {
-	SaveCeremony(context.Context, Ceremony) error
-	FindDevice(context.Context, []byte) (Device, error)
-	PrepareRegistration(context.Context, string, func(Ceremony) (PreparedRegistration, error)) (Options, error)
-	Register(context.Context, string, func(Ceremony) (Enrollment, error)) (Session, error)
-	Authenticate(context.Context, string, func(Ceremony, Device) (webauthn.Credential, Session, error)) (Session, error)
+	Register(context.Context, Enrollment) (Session, error)
+	Credentials(context.Context, string) (Credential, error)
+	Login(context.Context, Credential, string, string) (Session, error)
 	Profile(context.Context, []byte) (Profile, error)
+	Rename(context.Context, []byte, string) (Profile, error)
 	Logout(context.Context, []byte) error
+	ChangePassword(context.Context, []byte, Credential, PasswordHash) error
+	ReplaceCodes(context.Context, []byte, Credential, [][]byte) error
+	RecoveryProfile(context.Context, []byte) (Profile, error)
+	Recover(context.Context, []byte, Profile, PasswordHash, [][]byte) error
+	Admit(context.Context, []byte, int) error
 	Cleanup(context.Context) error
 }
 
 type Profile struct {
 	AccountID string `json:"account_id"`
 	Username  string `json:"username"`
-	CallID    string `json:"call_id"`
+	CIDN      string `json:"cidn"`
 }
 type Session struct {
-	Token      string    `json:"token"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Profile    Profile   `json:"profile"`
-	AuthHandle string    `json:"auth_handle,omitempty"`
+	Token         string    `json:"token"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	Profile       Profile   `json:"profile"`
+	RecoveryCodes []string  `json:"recovery_codes,omitempty"`
 }
-type Ceremony struct {
-	ID                string
-	Operation         string
-	Username          string
-	UserID            []byte
-	DeviceID          string
-	Data              webauthn.SessionData
-	ExpiresAt         time.Time
-	PendingCredential *webauthn.Credential
+type Recovery struct {
+	CIDN          string   `json:"cidn"`
+	RecoveryCodes []string `json:"recovery_codes"`
 }
-type Device struct {
-	ID         string
-	Profile    Profile
-	UserID     []byte
-	Credential webauthn.Credential
+type PasswordHash struct{ Salt, Hash []byte }
+type Credential struct {
+	Profile  Profile
+	Password PasswordHash
+	Version  int64
 }
-
-func (d Device) WebAuthnID() []byte          { return d.UserID }
-func (d Device) WebAuthnName() string        { return d.Profile.Username }
-func (d Device) WebAuthnDisplayName() string { return d.Profile.Username }
-func (d Device) WebAuthnCredentials() []webauthn.Credential {
-	if len(d.Credential.ID) == 0 {
-		return nil
-	}
-	return []webauthn.Credential{d.Credential}
-}
-
 type Enrollment struct {
-	Device       Device
-	Session      Session
-	HandleDigest []byte
+	Profile         Profile
+	Password        PasswordHash
+	Token, DeviceID string
+	Codes           [][]byte
 }
-type PreparedRegistration struct {
-	Credential webauthn.Credential
-	Data       webauthn.SessionData
-	PublicKey  any
-}
-type Options struct {
-	CeremonyID string `json:"ceremony_id"`
-	PublicKey  any    `json:"publicKey"`
-}
-
 type Service struct {
-	repo     Repository
-	verifier *webauthn.WebAuthn
+	repo Repository
+	kdf  chan struct{}
 }
 
-// New never weakens verifier signature, origin, extension or attestation policy.
-func New(repo Repository, rpID string, origins, androidOrigins []string) (*Service, error) {
-	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: CeremonyTTL, TimeoutUVD: CeremonyTTL}
-	verifier, err := webauthn.New(&webauthn.Config{
-		RPID: rpID, RPDisplayName: "Connect", RPOrigins: origins, RPOpaqueOrigins: androidOrigins,
-		AttestationPreference: protocol.PreferNoAttestation,
-		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			AuthenticatorAttachment: protocol.Platform,
-			ResidentKey:             protocol.ResidentKeyRequirementDiscouraged,
-			UserVerification:        protocol.VerificationRequired,
-		},
-		Filtering: &webauthn.FilteringConfig{ProhibitBackupEligibility: true},
-		Timeouts:  webauthn.TimeoutsConfig{Login: timeout, Registration: timeout},
-	})
-	if err != nil {
-		return nil, errors.New("invalid WebAuthn relying-party configuration")
+func New(repo Repository) *Service { return &Service{repo: repo, kdf: make(chan struct{}, 8)} }
+func (s *Service) acquire(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ErrUnavailable
 	}
-	return &Service{repo: repo, verifier: verifier}, nil
+	select {
+	case s.kdf <- struct{}{}:
+		return nil
+	default:
+		return ErrLimited
+	}
 }
+func (s *Service) release() { <-s.kdf }
 
 var usernamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,31}$`)
 
 func Username(raw string) (string, error) {
-	// ASCII folding only; Unicode lookalikes and whitespace are not normalized.
 	if len(raw) < 3 || len(raw) > 32 {
 		return "", ErrInvalid
 	}
@@ -148,8 +112,36 @@ func Username(raw string) (string, error) {
 	}
 	return normalized, nil
 }
-func RandomValue() string      { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }
+func ValidCIDN(raw string) bool {
+	if len(raw) != 10 {
+		return false
+	}
+	same := true
+	for i := range raw {
+		if raw[i] < '0' || raw[i] > '9' {
+			return false
+		}
+		if raw[i] != raw[0] {
+			same = false
+		}
+	}
+	return !same
+}
+func NewCIDN() (string, error) {
+	for attempt := 0; attempt < 32; attempt++ {
+		n, err := rand.Int(rand.Reader, big.NewInt(10000000000))
+		if err != nil {
+			return "", ErrUnavailable
+		}
+		value := fmt.Sprintf("%010d", n.Int64())
+		if ValidCIDN(value) {
+			return value, nil
+		}
+	}
+	return "", ErrUnavailable
+}
 func randomBytes(n int) []byte { b := make([]byte, n); _, _ = rand.Read(b); return b }
+func RandomValue() string      { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }
 func DecodeValue(raw string) ([]byte, error) {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(raw)
 	if err != nil || len(b) != 32 || len(raw) != 43 {
@@ -162,141 +154,78 @@ func Digest(raw string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(b)
-	return digest[:], nil
+	d := sha256.Sum256(b)
+	return d[:], nil
 }
-func newSession(profile Profile) Session {
-	return Session{Token: RandomValue(), ExpiresAt: time.Now().UTC().Add(SessionTTL), Profile: profile}
+func bucket(kind, value string) []byte { d := sha256.Sum256([]byte(kind + ":" + value)); return d[:] }
+
+func (s *Service) Register(ctx context.Context, rawUsername, password string) (Session, error) {
+	username, err := Username(rawUsername)
+	if err != nil {
+		return Session{}, err
+	}
+	normalized, err := passwordForCreation(password, Profile{Username: username})
+	if err != nil {
+		return Session{}, err
+	}
+	if err = s.acquire(ctx); err != nil {
+		return Session{}, err
+	}
+	defer s.release()
+	secret := hashPassword(normalized)
+	codes, digests := newRecoveryCodes()
+	// Only identifier collisions are retried by the repository's private signal.
+	// A username conflict is never changed into a generated alternative username.
+	for attempt := 0; attempt < 3; attempt++ {
+		cidn, err := NewCIDN()
+		if err != nil {
+			return Session{}, err
+		}
+		e := Enrollment{Profile: Profile{AccountID: uuid.NewString(), Username: username, CIDN: cidn}, Password: secret, Token: RandomValue(), DeviceID: uuid.NewString(), Codes: digests}
+		result, err := s.repo.Register(ctx, e)
+		if errors.Is(err, ErrIdentifierCollision) {
+			continue
+		}
+		if err != nil {
+			return Session{}, err
+		}
+		result.RecoveryCodes = codes
+		return result, nil
+	}
+	return Session{}, ErrUnavailable
 }
 
-func (s *Service) BeginRegistration(ctx context.Context, raw string) (Options, error) {
-	username, err := Username(raw)
-	if err != nil {
-		return Options{}, err
+// ErrIdentifierCollision is an internal storage signal, never a public error.
+var ErrIdentifierCollision = errors.New("identifier_collision")
+
+func (s *Service) Login(ctx context.Context, cidn, password string) (Session, error) {
+	if !ValidCIDN(cidn) {
+		return Session{}, ErrUnauthorized
 	}
-	d := Device{UserID: randomBytes(16), Profile: Profile{Username: username}}
-	creation, session, err := s.verifier.BeginRegistration(d,
-		webauthn.WithCredentialParameters([]protocol.CredentialParameter{{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256}}))
-	if err != nil {
-		return Options{}, ErrUnavailable
+	if err := s.repo.Admit(ctx, bucket("login", cidn), 10); err != nil {
+		return Session{}, err
 	}
-	c := Ceremony{ID: RandomValue(), Operation: Registration, Username: username, UserID: d.UserID, Data: *session, ExpiresAt: session.Expires}
-	if err = s.repo.SaveCeremony(ctx, c); err != nil {
-		return Options{}, err
+	if err := s.acquire(ctx); err != nil {
+		return Session{}, err
 	}
-	return Options{CeremonyID: c.ID, PublicKey: creation.Response}, nil
-}
-func (s *Service) BeginAuthentication(ctx context.Context, handle string) (Options, error) {
-	digest, err := Digest(handle)
-	if err != nil {
-		return Options{}, ErrInvalid
-	}
-	d, err := s.repo.FindDevice(ctx, digest)
+	defer s.release()
+	credential, err := s.repo.Credentials(ctx, cidn)
 	if err != nil && !errors.Is(err, ErrUnauthorized) {
-		return Options{}, err
+		return Session{}, err
 	}
-	deviceID := d.ID
-	if errors.Is(err, ErrUnauthorized) {
-		// A dummy allowCredentials entry avoids a public credential lookup endpoint.
-		d = Device{UserID: randomBytes(16), Credential: webauthn.Credential{ID: randomBytes(32)}}
+	known := err == nil
+	secret := credential.Password
+	if !known {
+		secret = dummyPassword
 	}
-	assertion, session, err := s.verifier.BeginLogin(d, webauthn.WithUserVerification(protocol.VerificationRequired))
-	if err != nil {
-		return Options{}, ErrUnavailable
+	valid := verifyPassword(password, secret)
+	if ctx.Err() != nil {
+		return Session{}, ErrUnavailable
 	}
-	c := Ceremony{ID: RandomValue(), Operation: Authentication, UserID: d.UserID, DeviceID: deviceID, Data: *session, ExpiresAt: session.Expires}
-	if err = s.repo.SaveCeremony(ctx, c); err != nil {
-		return Options{}, err
-	}
-	return Options{CeremonyID: c.ID, PublicKey: assertion.Response}, nil
-}
-
-// FinishRegistration verifies attestation but grants no account authority.
-// A fresh standard assertion proves possession before final enrollment.
-func (s *Service) FinishRegistration(ctx context.Context, id string, raw json.RawMessage) (Options, error) {
-	if _, err := DecodeValue(id); err != nil {
-		return Options{}, ErrUnauthorized
-	}
-	return s.repo.PrepareRegistration(ctx, id, func(c Ceremony) (PreparedRegistration, error) {
-		var standard protocol.CredentialCreationResponse
-		if strictCredential(raw, &standard) != nil {
-			return PreparedRegistration{}, ErrUnauthorized
-		}
-		parsed, err := protocol.ParseCredentialCreationResponseBytes(raw)
-		if err != nil {
-			return PreparedRegistration{}, ErrUnauthorized
-		}
-		d := Device{UserID: c.UserID, Profile: Profile{Username: c.Username}}
-		credential, err := s.verifier.CreateCredential(d, c.Data, parsed)
-		if err != nil || credential == nil {
-			return PreparedRegistration{}, ErrUnauthorized
-		}
-		if !acceptable(*credential) || !parsed.Response.AttestationObject.AuthData.Flags.HasUserVerified() {
-			return PreparedRegistration{}, ErrUnauthorized
-		}
-		d.Credential = *credential
-		assertion, session, err := s.verifier.BeginLogin(d, webauthn.WithUserVerification(protocol.VerificationRequired))
-		if err != nil {
-			return PreparedRegistration{}, ErrUnavailable
-		}
-		return PreparedRegistration{Credential: *credential, Data: *session, PublicKey: assertion.Response}, nil
-	})
-}
-func (s *Service) ProveRegistration(ctx context.Context, id string, raw json.RawMessage) (Session, error) {
-	if _, err := DecodeValue(id); err != nil {
+	if !valid || !known {
 		return Session{}, ErrUnauthorized
 	}
-	return s.repo.Register(ctx, id, func(c Ceremony) (Enrollment, error) {
-		if c.PendingCredential == nil {
-			return Enrollment{}, ErrUnauthorized
-		}
-		d := Device{UserID: c.UserID, Profile: Profile{Username: c.Username}, Credential: *c.PendingCredential}
-		credential, err := s.verifyAssertion(c, d, raw)
-		if err != nil {
-			return Enrollment{}, err
-		}
-		d.ID = uuid.NewString()
-		d.Profile.AccountID = uuid.NewString()
-		d.Profile.CallID = hex.EncodeToString(randomBytes(16))
-		d.Credential = credential
-		session := newSession(d.Profile)
-		session.AuthHandle = RandomValue()
-		digest, _ := Digest(session.AuthHandle)
-		return Enrollment{Device: d, Session: session, HandleDigest: digest}, nil
-	})
-}
-func (s *Service) FinishAuthentication(ctx context.Context, id string, raw json.RawMessage) (Session, error) {
-	if _, err := DecodeValue(id); err != nil {
-		return Session{}, ErrUnauthorized
-	}
-	return s.repo.Authenticate(ctx, id, func(c Ceremony, d Device) (webauthn.Credential, Session, error) {
-		credential, err := s.verifyAssertion(c, d, raw)
-		if err != nil {
-			return webauthn.Credential{}, Session{}, err
-		}
-		return credential, newSession(d.Profile), nil
-	})
-}
-func (s *Service) verifyAssertion(c Ceremony, d Device, raw json.RawMessage) (webauthn.Credential, error) {
-	var standard protocol.CredentialAssertionResponse
-	if strictCredential(raw, &standard) != nil {
-		return webauthn.Credential{}, ErrUnauthorized
-	}
-	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
-	if err != nil {
-		return webauthn.Credential{}, ErrUnauthorized
-	}
-	credential, err := s.verifier.ValidateLogin(d, c.Data, parsed)
-	if err != nil || credential == nil {
-		return webauthn.Credential{}, ErrUnauthorized
-	}
-	if !acceptable(*credential) || !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
-		return webauthn.Credential{}, ErrUnauthorized
-	}
-	return *credential, nil
-}
-func acceptable(c webauthn.Credential) bool {
-	return c.Flags.UserPresent && c.Flags.UserVerified && !c.Flags.BackupEligible && !c.Flags.BackupState && !c.Authenticator.CloneWarning
+	return s.repo.Login(ctx, credential, RandomValue(), uuid.NewString())
 }
 func (s *Service) Profile(ctx context.Context, token string) (Profile, error) {
 	digest, err := Digest(token)
@@ -305,6 +234,17 @@ func (s *Service) Profile(ctx context.Context, token string) (Profile, error) {
 	}
 	return s.repo.Profile(ctx, digest)
 }
+func (s *Service) Rename(ctx context.Context, token, rawUsername string) (Profile, error) {
+	digest, err := Digest(token)
+	if err != nil {
+		return Profile{}, ErrUnauthorized
+	}
+	username, err := Username(rawUsername)
+	if err != nil {
+		return Profile{}, err
+	}
+	return s.repo.Rename(ctx, digest, username)
+}
 func (s *Service) Logout(ctx context.Context, token string) error {
 	digest, err := Digest(token)
 	if err != nil {
@@ -312,14 +252,93 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	}
 	return s.repo.Logout(ctx, digest)
 }
-
-// RunCleanup is tied to the server context; each bounded sweep has its own deadline.
+func (s *Service) currentCredential(ctx context.Context, token, password string) ([]byte, Credential, error) {
+	digest, err := Digest(token)
+	if err != nil {
+		return nil, Credential{}, ErrUnauthorized
+	}
+	profile, err := s.repo.Profile(ctx, digest)
+	if err != nil {
+		return nil, Credential{}, err
+	}
+	if err = s.repo.Admit(ctx, bucket("sensitive", profile.AccountID), 10); err != nil {
+		return nil, Credential{}, err
+	}
+	credential, err := s.repo.Credentials(ctx, profile.CIDN)
+	if err != nil {
+		return nil, Credential{}, err
+	}
+	if !verifyPassword(password, credential.Password) {
+		return nil, Credential{}, ErrUnauthorized
+	}
+	if ctx.Err() != nil {
+		return nil, Credential{}, ErrUnavailable
+	}
+	return digest, credential, nil
+}
+func (s *Service) ChangePassword(ctx context.Context, token, current, replacement string) error {
+	if err := s.acquire(ctx); err != nil {
+		return err
+	}
+	defer s.release()
+	digest, credential, err := s.currentCredential(ctx, token, current)
+	if err != nil {
+		return err
+	}
+	normalized, err := passwordForCreation(replacement, credential.Profile)
+	if err != nil {
+		return err
+	}
+	return s.repo.ChangePassword(ctx, digest, credential, hashPassword(normalized))
+}
+func (s *Service) ReplaceCodes(ctx context.Context, token, current string) ([]string, error) {
+	if err := s.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer s.release()
+	digest, credential, err := s.currentCredential(ctx, token, current)
+	if err != nil {
+		return nil, err
+	}
+	codes, digests := newRecoveryCodes()
+	if err = s.repo.ReplaceCodes(ctx, digest, credential, digests); err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+func (s *Service) Recover(ctx context.Context, code, replacement string) (Recovery, error) {
+	digest, err := RecoveryDigest(code)
+	if err != nil {
+		return Recovery{}, ErrUnauthorized
+	}
+	if err = s.repo.Admit(ctx, digest, 5); err != nil {
+		return Recovery{}, err
+	}
+	if err = s.acquire(ctx); err != nil {
+		return Recovery{}, err
+	}
+	defer s.release()
+	profile, err := s.repo.RecoveryProfile(ctx, digest)
+	if err != nil {
+		return Recovery{}, err
+	}
+	normalized, err := passwordForCreation(replacement, profile)
+	if err != nil {
+		return Recovery{}, err
+	}
+	secret := hashPassword(normalized)
+	codes, digests := newRecoveryCodes()
+	if err = s.repo.Recover(ctx, digest, profile, secret, digests); err != nil {
+		return Recovery{}, err
+	}
+	return Recovery{CIDN: profile.CIDN, RecoveryCodes: codes}, nil
+}
 func (s *Service) RunCleanup(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
 		sweep, cancel := context.WithTimeout(ctx, OperationTimeout)
-		_ = s.repo.Cleanup(sweep) // No credential-bearing driver errors are logged.
+		_ = s.repo.Cleanup(sweep)
 		cancel()
 		select {
 		case <-ctx.Done():
@@ -327,12 +346,4 @@ func (s *Service) RunCleanup(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
-}
-
-// The library owns protocol verification; this extra decoding rejects unknown
-// JSON fields before the standard verifier parses the credential response.
-func strictCredential(raw []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
 }

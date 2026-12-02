@@ -66,7 +66,10 @@ def main():
         env["TEST_DATABASE_URL"] = database_url(values, port, "connect_stage1_test")
         try:
             subprocess.run(compose + ["up", "-d", "--wait"], check=True, cwd=ROOT, env=env)
-            result = subprocess.run(["go", "test", "-tags=integration", "-race", "-count=1", "-timeout=90s", "./tests/integration"], cwd=BACKEND, env=env)
+            test_args = ["go", "test", "-tags=integration", "-race", "-count=1", "-timeout=90s"]
+            if env.get("TEST_RUN"):
+                test_args += ["-run", env["TEST_RUN"]]
+            result = subprocess.run(test_args + ["./tests/integration"], cwd=BACKEND, env=env)
         finally:
             # Only the dedicated test stack is removed, never connect-dev data.
             subprocess.run(compose + ["down", "--volumes"], check=True, cwd=ROOT, env=env)

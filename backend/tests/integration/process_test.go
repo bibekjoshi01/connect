@@ -45,7 +45,7 @@ func testAccountProcess(t *testing.T) {
 	}
 	cmd := exec.Command(binary)
 	cmd.Env = []string{"APP_ENV=test", "DATABASE_URL=" + os.Getenv("TEST_DATABASE_URL"), "API_LISTEN_ADDR=" + addr,
-		"AUTH_RP_ID=connect.test", "AUTH_RP_ORIGINS=https://connect.test", "API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
+		"AUTH_ENABLED=true", "API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
 	var logs bytes.Buffer
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
@@ -87,13 +87,13 @@ func testAccountProcess(t *testing.T) {
 	if !ready {
 		t.Fatal("TLS API did not become ready")
 	}
-	response, err := client.Post("https://"+addr+"/v1/accounts/registration/options", "application/json", strings.NewReader(`{"username":"process_test"}`))
+	response, err := client.Post("https://"+addr+"/v2/accounts", "application/json", strings.NewReader(`{"username":"process_test","password":"a process integration test phrase"}`))
 	if err != nil {
 		t.Fatal("verified TLS registration options failed")
 	}
 	body, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()
-	if err != nil || response.StatusCode != 200 || !bytes.Contains(body, []byte(`"publicKey"`)) {
+	if err != nil || response.StatusCode != 201 || !bytes.Contains(body, []byte(`"recovery_codes"`)) {
 		t.Fatal("account routes were not enabled in built API")
 	}
 	if cmd.Process.Signal(syscall.SIGTERM) != nil {
@@ -112,7 +112,7 @@ func testAccountProcess(t *testing.T) {
 	if !strings.Contains(text, "api stopped") || strings.Contains(text, os.Getenv("TEST_DATABASE_URL")) || strings.Contains(text, "process_test") || strings.Contains(text, "127.0.0.1:") && strings.Contains(text, "TLS handshake") {
 		t.Fatal("unexpected or sensitive lifecycle log")
 	}
-	// The process's pending ceremony is test data, not an enrolled account.
+	// The process account is isolated test data, cleared by the account test suite.
 }
 func localCertificate(t *testing.T) (string, string, *x509.CertPool) {
 	t.Helper()

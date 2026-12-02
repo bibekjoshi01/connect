@@ -5,18 +5,13 @@ package integration
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,86 +20,11 @@ import (
 	accountspg "connect.local/api/internal/accounts/postgres"
 	"connect.local/api/internal/httpserver"
 	"connect.local/api/migrations"
-	"github.com/fxamacker/cbor/v2"
+	"github.com/google/uuid"
 )
 
-const rp = "connect.test"
-const origin = "https://connect.test"
-
-// Synthetic, ephemeral standard WebAuthn authenticator. Keys are generated only
-// in test memory; no fake-verifier route, captured response or private key fixture
-// is exposed by the running application.
-type authenticator struct {
-	key *ecdsa.PrivateKey
-	id  []byte
-}
-
-func newAuthenticator(t *testing.T) *authenticator {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal("generate synthetic authenticator")
-	}
-	id := make([]byte, 32)
-	_, _ = rand.Read(id)
-	return &authenticator{key: key, id: id}
-}
-func b64(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
-func clientData(challenge, kind, where string) []byte {
-	raw, _ := json.Marshal(map[string]any{"type": kind, "challenge": challenge, "origin": where, "crossOrigin": false})
-	return raw
-}
-func authData(domain string, flags byte, counter uint32) []byte {
-	hash := sha256.Sum256([]byte(domain))
-	raw := append([]byte{}, hash[:]...)
-	raw = append(raw, flags)
-	return binary.BigEndian.AppendUint32(raw, counter)
-}
-func (a *authenticator) registration(t *testing.T, options accounts.Options, flags byte, where, domain string) json.RawMessage {
-	t.Helper()
-	payload, _ := json.Marshal(options.PublicKey)
-	var opts struct {
-		Challenge string `json:"challenge"`
-	}
-	_ = json.Unmarshal(payload, &opts)
-	key, err := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: a.key.X.FillBytes(make([]byte, 32)), -3: a.key.Y.FillBytes(make([]byte, 32))})
-	if err != nil {
-		t.Fatal("encode synthetic key")
-	}
-	data := authData(domain, flags|0x40, 0)
-	data = append(data, make([]byte, 16)...)
-	data = binary.BigEndian.AppendUint16(data, uint16(len(a.id)))
-	data = append(data, a.id...)
-	data = append(data, key...)
-	attestation, err := cbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": data})
-	if err != nil {
-		t.Fatal("encode synthetic attestation")
-	}
-	raw, _ := json.Marshal(map[string]any{"id": b64(a.id), "rawId": b64(a.id), "type": "public-key", "authenticatorAttachment": "platform", "clientExtensionResults": map[string]any{}, "response": map[string]any{"clientDataJSON": b64(clientData(opts.Challenge, "webauthn.create", where)), "attestationObject": b64(attestation), "transports": []string{"internal"}}})
-	return raw
-}
-func (a *authenticator) assertion(t *testing.T, options accounts.Options, flags byte, counter uint32, where, domain string, corrupt bool) json.RawMessage {
-	t.Helper()
-	payload, _ := json.Marshal(options.PublicKey)
-	var opts struct {
-		Challenge string `json:"challenge"`
-	}
-	_ = json.Unmarshal(payload, &opts)
-	client := clientData(opts.Challenge, "webauthn.get", where)
-	data := authData(domain, flags, counter)
-	clientHash := sha256.Sum256(client)
-	signed := append(append([]byte{}, data...), clientHash[:]...)
-	digest := sha256.Sum256(signed)
-	sig, err := ecdsa.SignASN1(rand.Reader, a.key, digest[:])
-	if err != nil {
-		t.Fatal("sign synthetic assertion")
-	}
-	if corrupt {
-		sig[len(sig)-1] ^= 1
-	}
-	raw, _ := json.Marshal(map[string]any{"id": b64(a.id), "rawId": b64(a.id), "type": "public-key", "authenticatorAttachment": "platform", "clientExtensionResults": map[string]any{}, "response": map[string]any{"clientDataJSON": b64(client), "authenticatorData": b64(data), "signature": b64(sig)}})
-	return raw
-}
+const testPassword = "a river beneath seven bright stars"
+const changedPassword = "three distant mountains in winter"
 
 type accountAPI struct {
 	service *accounts.Service
@@ -114,654 +34,411 @@ type accountAPI struct {
 
 func resetAccounts(t *testing.T, db *sql.DB) {
 	t.Helper()
-	if _, err := db.Exec(`TRUNCATE connect.sessions,connect.ceremonies,connect.devices,connect.accounts CASCADE`); err != nil {
-		t.Fatal("reset isolated account test data")
+	if _, err := db.Exec(`TRUNCATE connect.sessions,connect.recovery_codes,connect.auth_limits,connect.accounts CASCADE`); err != nil {
+		t.Fatal("reset isolated v2 test data", err)
 	}
 }
 func newAccountAPI(t *testing.T, db *sql.DB) *accountAPI {
 	t.Helper()
 	resetAccounts(t, db)
-	service, err := accounts.New(accountspg.New(db), rp, []string{origin}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := accounts.New(accountspg.New(db))
 	srv := httpserver.New("unused", httpserver.Options{RegisterRoutes: service.RegisterRoutes})
 	server := httptest.NewTLSServer(srv.Handler)
 	t.Cleanup(server.Close)
 	return &accountAPI{service: service, server: server, db: db}
 }
-func (a *accountAPI) call(t *testing.T, method, path string, body any, token string, want int, target any) {
+func (a *accountAPI) call(t *testing.T, method, path string, body any, token string, want int, target any) []byte {
 	t.Helper()
 	raw, _ := json.Marshal(body)
-	req, err := http.NewRequest(method, a.server.URL+path, bytes.NewReader(raw))
+	request, err := http.NewRequest(method, a.server.URL+path, bytes.NewReader(raw))
 	if err != nil {
-		t.Fatal("construct test request")
+		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/json")
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := a.server.Client().Do(req)
+	response, err := a.server.Client().Do(request)
 	if err != nil {
-		t.Fatal("test HTTPS request failed")
+		t.Fatal("verified HTTPS request failed", err)
 	}
-	defer res.Body.Close()
-	if res.StatusCode != want {
-		t.Fatalf("%s %s status=%d want=%d", method, path, res.StatusCode, want)
+	defer response.Body.Close()
+	if response.StatusCode != want {
+		t.Fatalf("%s %s status=%d want=%d", method, path, response.StatusCode, want)
 	}
-	if res.Header.Get("Cache-Control") != "no-store" {
+	if strings.HasPrefix(path, "/v2/") && response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal("missing cache policy")
 	}
-	raw, err = io.ReadAll(res.Body)
+	raw, err = io.ReadAll(response.Body)
 	if err != nil {
-		t.Fatal("read test response")
+		t.Fatal(err)
 	}
 	if target != nil && json.Unmarshal(raw, target) != nil {
-		t.Fatal("invalid response JSON")
+		t.Fatal("invalid response shape")
+	}
+	return raw
+}
+func (a *accountAPI) register(t *testing.T, username string) accounts.Session {
+	t.Helper()
+	var result accounts.Session
+	a.call(t, "POST", "/v2/accounts", map[string]string{"username": username, "password": testPassword}, "", 201, &result)
+	return result
+}
+func (a *accountAPI) login(t *testing.T, cidn, password string) accounts.Session {
+	t.Helper()
+	var result accounts.Session
+	a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": cidn, "password": password}, "", 200, &result)
+	return result
+}
+func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatal("isolated test SQL failed", err)
 	}
 }
-func (a *accountAPI) begin(t *testing.T, username string) accounts.Options {
+func countSQL(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
-	var o accounts.Options
-	a.call(t, "POST", "/v1/accounts/registration/options", map[string]string{"username": username}, "", 200, &o)
-	return o
+	var n int
+	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
-func (a *accountAPI) loginOptions(t *testing.T, handle string) accounts.Options {
+func assertCodes(t *testing.T, codes []string) {
 	t.Helper()
-	var o accounts.Options
-	a.call(t, "POST", "/v1/authentication/options", map[string]string{"auth_handle": handle}, "", 200, &o)
-	return o
-}
-func finishBody(o accounts.Options, credential json.RawMessage) any {
-	return map[string]any{"ceremony_id": o.CeremonyID, "credential": credential}
-}
-func (a *accountAPI) prepare(t *testing.T, options accounts.Options, auth *authenticator) accounts.Options {
-	t.Helper()
-	var proof accounts.Options
-	a.call(t, "POST", "/v1/accounts/registration/finish", finishBody(options, auth.registration(t, options, 5, origin, rp)), "", 202, &proof)
-	return proof
-}
-func (a *accountAPI) enroll(t *testing.T, username string) (*authenticator, accounts.Session) {
-	t.Helper()
-	auth := newAuthenticator(t)
-	proof := a.prepare(t, a.begin(t, username), auth)
-	var session accounts.Session
-	a.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, false)), "", 201, &session)
-	return auth, session
-}
-func (a *accountAPI) count(t *testing.T, query string, want int) {
-	t.Helper()
-	var count int
-	if a.db.QueryRow(query).Scan(&count) != nil || count != want {
-		t.Fatal("unexpected database cardinality")
+	seen := map[string]bool{}
+	if len(codes) != 10 {
+		t.Fatal("expected ten recovery codes")
+	}
+	for _, code := range codes {
+		if _, err := accounts.RecoveryDigest(code); err != nil || seen[code] {
+			t.Fatal("invalid/repeated recovery code")
+		}
+		seen[code] = true
 	}
 }
-
 func testAccounts(t *testing.T, db *sql.DB) {
-	t.Cleanup(func() { resetAccounts(t, db) })
-
-	t.Run("migration revokes legacy sessions but preserves enrolled credentials", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, legacy := api.enroll(t, "legacy")
-		var deviceID string
-		var userHandle, credentialID, credential, handleDigest []byte
-		if db.QueryRow(`SELECT id,user_handle,credential_id,credential,auth_handle_digest FROM connect.devices`).Scan(&deviceID, &userHandle, &credentialID, &credential, &handleDigest) != nil {
-			t.Fatal("read synthetic legacy credential")
+	t.Run("registration profile and identifier constraints", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "Alice_7")
+		if s.Profile.Username != "alice_7" || !accounts.ValidCIDN(s.Profile.CIDN) || uuid.Validate(s.Profile.AccountID) != nil {
+			t.Fatal("bad profile")
 		}
-		resetAccounts(t, db)
-		provider, err := migrations.New(db)
-		if err != nil {
-			t.Fatal(err)
+		if _, err := accounts.DecodeValue(s.Token); err != nil {
+			t.Fatal("bad token")
 		}
-		if _, err = provider.Down(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			resetAccounts(t, db)
-			if _, err := provider.Up(context.Background()); err != nil {
-				t.Error("restore current schema")
-			}
-		})
-		tx, err := db.Begin()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback()
-		if _, err = tx.Exec(`INSERT INTO connect.accounts(id,username,call_id,active_device_id) VALUES($1,$2,$3,$4)`, legacy.Profile.AccountID, legacy.Profile.Username, legacy.Profile.CallID, deviceID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = tx.Exec(`INSERT INTO connect.devices(id,account_id,user_handle,credential_id,credential,auth_handle_digest) VALUES($1,$2,$3,$4,$5,$6)`, deviceID, legacy.Profile.AccountID, userHandle, credentialID, credential, handleDigest); err != nil {
-			t.Fatal(err)
-		}
-		digest, _ := accounts.Digest(legacy.Token)
-		if _, err = tx.Exec(`INSERT INTO connect.sessions(digest,device_id,expires_at) VALUES($1,$2,$3)`, digest, deviceID, legacy.ExpiresAt); err != nil {
-			t.Fatal(err)
-		}
-		if tx.Commit() != nil {
-			t.Fatal("seed legacy identity state")
-		}
-		api.call(t, "GET", "/v1/me", nil, legacy.Token, 200, nil)
-		if _, err = provider.Up(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		api.call(t, "GET", "/v1/me", nil, legacy.Token, 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-		options := api.loginOptions(t, legacy.AuthHandle)
-		var renewed accounts.Session
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(options, auth.assertion(t, options, 5, 1, origin, rp, false)), "", 200, &renewed)
-		if _, err = provider.Up(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		api.call(t, "GET", "/v1/me", nil, renewed.Token, 200, nil)
-	})
-
-	t.Run("public-key-only registration grants no account authority", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		original := newAuthenticator(t)
-		publicOnly := &authenticator{key: &ecdsa.PrivateKey{PublicKey: original.key.PublicKey}, id: original.id}
-		if publicOnly.key.D != nil {
-			t.Fatal("fixture retained signing key")
-		}
-		options := api.begin(t, "public_only")
-		var response map[string]json.RawMessage
-		api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(options, publicOnly.registration(t, options, 5, origin, rp)), "", 202, &response)
-		if len(response) != 2 || response["token"] != nil || response["auth_handle"] != nil || response["profile"] != nil {
-			t.Fatal("attestation granted account authority")
-		}
-		raw, _ := json.Marshal(response)
-		var proof accounts.Options
-		if json.Unmarshal(raw, &proof) != nil {
-			t.Fatal("invalid proof options")
-		}
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-		api.count(t, `SELECT count(*) FROM connect.devices`, 0)
-		api.count(t, `SELECT count(*) FROM connect.sessions`, 0)
-		wrongKey := newAuthenticator(t)
-		wrongKey.id = publicOnly.id
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, wrongKey.assertion(t, proof, 5, 0, origin, rp, false)), "", 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-		// The actual key holder can finish the same pending enrollment.
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, original.assertion(t, proof, 5, 0, origin, rp, false)), "", 201, nil)
-	})
-	for _, tc := range []struct {
-		name          string
-		flags         byte
-		where, domain string
-		corrupt       bool
-	}{
-		{"wrong origin", 5, "https://evil.test", rp, false}, {"wrong RP", 5, origin, "evil.test", false},
-		{"missing verification", 1, origin, rp, false}, {"missing presence", 4, origin, rp, false},
-		{"backup eligible", 13, origin, rp, false}, {"invalid signature", 5, origin, rp, true},
-	} {
-		t.Run("reject enrollment proof "+tc.name, func(t *testing.T) {
-			api := newAccountAPI(t, db)
-			auth := newAuthenticator(t)
-			proof := api.prepare(t, api.begin(t, "alice"), auth)
-			api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, tc.flags, 0, tc.where, tc.domain, tc.corrupt)), "", 401, nil)
-			api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-			api.count(t, `SELECT count(*) FROM connect.devices`, 0)
-			api.count(t, `SELECT count(*) FROM connect.sessions`, 0)
-		})
-	}
-	t.Run("enrollment proof cannot skip phases exceed attempts or outlive expiry", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth := newAuthenticator(t)
-		options := api.begin(t, "alice")
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(options, auth.registration(t, options, 5, origin, rp)), "", 401, nil)
-		// A failed registration consumes the same budget as later proof failures.
-		api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(options, auth.registration(t, options, 1, origin, rp)), "", 401, nil)
-		proof := api.prepare(t, options, auth)
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, false)), "", 401, nil)
-		// A signature over the original registration challenge is not a proof
-		// over the fresh assertion challenge, even with the correct private key.
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, options, 5, 0, origin, rp, false)), "", 401, nil)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, true)), "", 401, nil)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, false)), "", 401, nil)
-		expiring := api.prepare(t, api.begin(t, "bob"), auth)
-		if _, err := db.Exec(`UPDATE connect.ceremonies SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, expiring.CeremonyID); err != nil {
-			t.Fatal(err)
-		}
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(expiring, auth.assertion(t, expiring, 5, 0, origin, rp, false)), "", 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-	})
-	t.Run("HTTPS enrollment rotation logout and persisted state", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, initial := api.enroll(t, "Alice_7")
-		if initial.Profile.Username != "alice_7" || len(initial.Profile.CallID) != 32 || len(initial.Profile.AccountID) != 36 || initial.AuthHandle == "" {
-			t.Fatal("invalid enrollment response")
-		}
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-		api.count(t, `SELECT count(*) FROM connect.devices`, 1)
+		assertCodes(t, s.RecoveryCodes)
 		var profile accounts.Profile
-		api.call(t, "GET", "/v1/me", nil, initial.Token, 200, &profile)
-		if profile != initial.Profile {
-			t.Fatal("incorrect profile")
+		raw := a.call(t, "GET", "/v2/me", nil, s.Token, 200, &profile)
+		if profile != s.Profile || bytes.Contains(raw, []byte("recovery")) || bytes.Contains(raw, []byte("password")) {
+			t.Fatal("profile exposed credentials")
 		}
-		o := api.loginOptions(t, initial.AuthHandle)
-		var rotated accounts.Session
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(o, auth.assertion(t, o, 5, 1, origin, rp, false)), "", 200, &rotated)
-		if rotated.Token == initial.Token || rotated.AuthHandle != "" || rotated.Profile != initial.Profile {
-			t.Fatal("incorrect session rotation")
+		var salt, hash []byte
+		if err := db.QueryRow(`SELECT password_salt,password_hash FROM connect.accounts WHERE id=$1`, s.Profile.AccountID).Scan(&salt, &hash); err != nil || len(salt) != 16 || len(hash) != 32 || bytes.Contains(hash, []byte(testPassword)) {
+			t.Fatal("bad password storage")
 		}
-		api.call(t, "GET", "/v1/me", nil, initial.Token, 401, nil)
-		api.call(t, "GET", "/v1/me", nil, rotated.Token, 200, nil)
-		api.count(t, `SELECT count(*) FROM connect.sessions WHERE revoked_at IS NULL`, 1)
-		var counter int
-		if db.QueryRow(`SELECT (credential->'authenticator'->>'signCount')::integer FROM connect.devices`).Scan(&counter) != nil || counter != 1 {
-			t.Fatal("counter state not persisted")
+		if countSQL(t, db, `SELECT count(*) FROM connect.recovery_codes WHERE account_id=$1`, s.Profile.AccountID) != 10 {
+			t.Fatal("codes not stored")
 		}
-		api.call(t, "DELETE", "/v1/sessions/current", nil, rotated.Token, 204, nil)
-		api.call(t, "GET", "/v1/me", nil, rotated.Token, 401, nil)
-		// A fresh service has no authorization cache; stored credentials can log in.
-		fresh, err := accounts.New(accountspg.New(db), rp, []string{origin}, nil)
+		var hours float64
+		if err := db.QueryRow(`SELECT extract(epoch FROM expires_at-issued_at)/3600 FROM connect.sessions`).Scan(&hours); err != nil || hours != 168 {
+			t.Fatal("session not exactly seven days")
+		}
+		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "ALICE_7", "password": testPassword}, "", 409, nil)
+		execSQL(t, db, `INSERT INTO connect.accounts(id,username,cidn,password_salt,password_hash) SELECT $1,'leading_zero','0000123456',password_salt,password_hash FROM connect.accounts LIMIT 1`, uuid.NewString())
+		leading := a.login(t, "0000123456", testPassword)
+		if leading.Profile.CIDN != "0000123456" {
+			t.Fatal("leading zeros lost")
+		}
+		if _, err := db.Exec(`UPDATE connect.accounts SET cidn='0123456789' WHERE id=$1`, s.Profile.AccountID); err == nil {
+			t.Fatal("CIDN mutable")
+		}
+		if _, err := db.Exec(`UPDATE connect.accounts SET id=$2 WHERE id=$1`, s.Profile.AccountID, uuid.NewString()); err == nil {
+			t.Fatal("account ID mutable")
+		}
+		for digit := '0'; digit <= '9'; digit++ {
+			if _, err := db.Exec(`INSERT INTO connect.accounts(id,username,cidn,password_salt,password_hash) SELECT $1,'repeated_test',$2,password_salt,password_hash FROM connect.accounts LIMIT 1`, uuid.NewString(), strings.Repeat(string(digit), 10)); err == nil {
+				t.Fatal("DB accepted repeated CIDN")
+			}
+		}
+		if _, err := db.Exec(`INSERT INTO connect.accounts(id,username,cidn,password_salt,password_hash) SELECT $1,'duplicate_test',cidn,password_salt,password_hash FROM connect.accounts LIMIT 1`, uuid.NewString()); err == nil {
+			t.Fatal("DB accepted duplicate CIDN")
+		}
+		if _, err := db.Exec(`INSERT INTO connect.sessions(digest,account_id,device_id,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour')`, make([]byte, 32), s.Profile.AccountID, uuid.NewString()); err == nil {
+			t.Fatal("DB accepted two active sessions")
+		}
+		provider, _ := migrations.New(db)
+		if _, err := provider.Down(context.Background()); err == nil {
+			t.Fatal("downgrade removed accounts")
+		}
+	})
+	t.Run("login logout rename and hard expiry", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		first := a.register(t, "alice")
+		other := a.register(t, "bob")
+		wrong := a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": first.Profile.CIDN, "password": "wrong"}, "", 401, nil)
+		unknown := a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": "9876543210", "password": "wrong"}, "", 401, nil)
+		if !bytes.Equal(wrong, unknown) {
+			t.Fatal("login enumerates accounts")
+		}
+		a.call(t, "POST", "/v2/sessions", map[string]string{"username": "alice", "password": testPassword}, "", 400, nil)
+		a.call(t, "GET", "/v2/me", nil, first.Token, 200, nil)
+		second := a.login(t, first.Profile.CIDN, testPassword)
+		if second.Token == first.Token || len(second.RecoveryCodes) != 0 {
+			t.Fatal("login reused/disclosed secrets")
+		}
+		a.call(t, "GET", "/v2/me", nil, first.Token, 401, nil)
+		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
+		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "BOB"}, second.Token, 409, nil)
+		var renamed accounts.Profile
+		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "Alice_New"}, second.Token, 200, &renamed)
+		if renamed.Username != "alice_new" || renamed.CIDN != first.Profile.CIDN || renamed.AccountID != first.Profile.AccountID {
+			t.Fatal("rename changed identity")
+		}
+		a.call(t, "PATCH", "/v2/me", map[string]string{"cidn": "0123456789"}, second.Token, 400, nil)
+		before := second.ExpiresAt
+		a.call(t, "GET", "/v2/me", nil, second.Token, 200, nil)
+		digest, _ := accounts.Digest(second.Token)
+		var after time.Time
+		if err := db.QueryRow(`SELECT expires_at FROM connect.sessions WHERE digest=$1`, digest).Scan(&after); err != nil || !before.Equal(after) {
+			t.Fatal("profile extended session")
+		}
+		execSQL(t, db, `UPDATE connect.sessions SET issued_at=clock_timestamp()-interval '8 days',expires_at=clock_timestamp()-interval '1 day' WHERE digest=$1`, digest)
+		a.call(t, "GET", "/v2/me", nil, second.Token, 401, nil)
+		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "expired"}, second.Token, 401, nil)
+		a.call(t, "DELETE", "/v2/sessions/current", nil, second.Token, 401, nil)
+		third := a.login(t, first.Profile.CIDN, testPassword)
+		a.call(t, "DELETE", "/v2/sessions/current", nil, third.Token, 204, nil)
+		a.call(t, "GET", "/v2/me", nil, third.Token, 401, nil)
+		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
+	})
+	t.Run("code only recovery and replay", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		other := a.register(t, "bob")
+		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": "short"}, "", 400, nil)
+		a.call(t, "GET", "/v2/me", nil, s.Token, 200, nil)
+		var recovered accounts.Recovery
+		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": strings.ToUpper(s.RecoveryCodes[0]), "new_password": changedPassword}, "", 200, &recovered)
+		if recovered.CIDN != s.Profile.CIDN {
+			t.Fatal("CIDN not recovered")
+		}
+		assertCodes(t, recovered.RecoveryCodes)
+		a.call(t, "GET", "/v2/me", nil, s.Token, 401, nil)
+		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
+		for _, code := range s.RecoveryCodes[:2] {
+			a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": code, "new_password": testPassword}, "", 401, nil)
+		}
+		a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
+		active := a.login(t, recovered.CIDN, changedPassword)
+		if active.Profile != s.Profile {
+			t.Fatal("recovery changed identity")
+		}
+		// New replacement codes can authorize the next recovery without knowing CIDN.
+		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": recovered.RecoveryCodes[0], "new_password": testPassword}, "", 200, nil)
+		a.call(t, "GET", "/v2/me", nil, active.Token, 401, nil)
+	})
+	t.Run("password change and code replacement require current authority", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		a.call(t, "POST", "/v2/me/password", map[string]string{"current_password": "wrong", "new_password": changedPassword}, s.Token, 401, nil)
+		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": "wrong"}, s.Token, 401, nil)
+		a.call(t, "POST", "/v2/me/password", map[string]string{"current_password": testPassword, "new_password": changedPassword}, s.Token, 204, nil)
+		a.call(t, "GET", "/v2/me", nil, s.Token, 401, nil)
+		a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
+		active := a.login(t, s.Profile.CIDN, changedPassword)
+		if countSQL(t, db, `SELECT count(*) FROM connect.recovery_codes WHERE account_id=$1`, s.Profile.AccountID) != 10 {
+			t.Fatal("password change removed codes")
+		}
+		var result struct {
+			Codes []string `json:"recovery_codes"`
+		}
+		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": changedPassword}, active.Token, 200, &result)
+		assertCodes(t, result.Codes)
+		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": testPassword}, "", 401, nil)
+		a.call(t, "GET", "/v2/me", nil, active.Token, 200, nil)
+		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": changedPassword}, s.Token, 401, nil)
+		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": result.Codes[0], "new_password": testPassword}, "", 200, nil)
+	})
+	t.Run("concurrent login and stale credential rejection", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		repo := accountspg.New(db)
+		stale, err := repo.Credentials(context.Background(), s.Profile.CIDN)
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, err := fresh.BeginAuthentication(context.Background(), initial.AuthHandle)
-		if err != nil {
-			t.Fatal(err)
-		}
-		session, err := fresh.FinishAuthentication(context.Background(), next.CeremonyID, auth.assertion(t, next, 5, 2, origin, rp, false))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = fresh.Profile(context.Background(), session.Token); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.Exec(`UPDATE connect.sessions SET expires_at=clock_timestamp()-interval '1 second'`); err != nil {
-			t.Fatal(err)
-		}
-		api.call(t, "GET", "/v1/me", nil, session.Token, 401, nil)
-	})
-	for _, tc := range []struct {
-		name          string
-		flags         byte
-		where, domain string
-	}{
-		{"wrong origin", 5, "https://evil.test", rp}, {"wrong RP", 5, origin, "evil.test"}, {"no verification", 1, origin, rp},
-		{"no presence", 4, origin, rp}, {"backup eligible", 13, origin, rp}, {"backed up", 29, origin, rp},
-	} {
-		t.Run("reject registration "+tc.name, func(t *testing.T) {
-			api := newAccountAPI(t, db)
-			auth := newAuthenticator(t)
-			o := api.begin(t, "alice")
-			api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(o, auth.registration(t, o, tc.flags, tc.where, tc.domain)), "", 401, nil)
-			api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-			api.count(t, `SELECT attempts FROM connect.ceremonies`, 1)
-		})
-	}
-	for _, tc := range []struct {
-		name          string
-		flags         byte
-		counter       uint32
-		where, domain string
-		corrupt       bool
-	}{
-		{"wrong origin", 5, 1, "https://evil.test", rp, false}, {"wrong RP", 5, 1, origin, "evil.test", false},
-		{"no verification", 1, 1, origin, rp, false}, {"backup eligible", 13, 1, origin, rp, false},
-		{"backed up without eligibility", 21, 1, origin, rp, false}, {"invalid signature", 5, 1, origin, rp, true},
-	} {
-		t.Run("reject assertion "+tc.name, func(t *testing.T) {
-			api := newAccountAPI(t, db)
-			auth, initial := api.enroll(t, "alice")
-			o := api.loginOptions(t, initial.AuthHandle)
-			api.call(t, "POST", "/v1/authentication/finish", finishBody(o, auth.assertion(t, o, tc.flags, tc.counter, tc.where, tc.domain, tc.corrupt)), "", 401, nil)
-			api.call(t, "GET", "/v1/me", nil, initial.Token, 200, nil)
-			api.count(t, `SELECT count(*) FROM connect.sessions`, 1)
-		})
-	}
-	t.Run("clone warning rejected and failed attempts exhausted", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, initial := api.enroll(t, "alice")
-		o := api.loginOptions(t, initial.AuthHandle)
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(o, auth.assertion(t, o, 5, 2, origin, rp, false)), "", 200, nil)
-		bad := api.loginOptions(t, initial.AuthHandle)
-		for i := 0; i < 3; i++ {
-			api.call(t, "POST", "/v1/authentication/finish", finishBody(bad, auth.assertion(t, bad, 5, 1, origin, rp, false)), "", 401, nil)
-		}
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(bad, auth.assertion(t, bad, 5, 3, origin, rp, false)), "", 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.sessions`, 2)
-		api.count(t, `SELECT max(attempts) FROM connect.ceremonies`, 3)
-	})
-	t.Run("replay wrong operation and expiry", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth := newAuthenticator(t)
-		o := api.begin(t, "alice")
-		response := auth.registration(t, o, 5, origin, rp)
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(o, response), "", 401, nil)
-		var proof accounts.Options
-		api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(o, response), "", 202, &proof)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, false)), "", 201, nil)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(proof, auth.assertion(t, proof, 5, 0, origin, rp, false)), "", 401, nil)
-		api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(o, response), "", 401, nil)
-		pending := api.begin(t, "bob")
-		if _, err := db.Exec(`UPDATE connect.ceremonies SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, pending.CeremonyID); err != nil {
-			t.Fatal(err)
-		}
-		api.call(t, "POST", "/v1/accounts/registration/finish", finishBody(pending, auth.registration(t, pending, 5, origin, rp)), "", 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-	})
-	t.Run("username and credential uniqueness", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, _ := api.enroll(t, "alice")
-		sameUser := api.begin(t, "ALICE")
-		other := newAuthenticator(t)
-		sameUserProof := api.prepare(t, sameUser, other)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(sameUserProof, other.assertion(t, sameUserProof, 5, 0, origin, rp, false)), "", 409, nil)
-		reused := api.begin(t, "bob")
-		reusedProof := api.prepare(t, reused, auth)
-		api.call(t, "POST", "/v1/accounts/registration/proof", finishBody(reusedProof, auth.assertion(t, reusedProof, 5, 0, origin, rp, false)), "", 409, nil)
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-		api.count(t, `SELECT count(*) FROM connect.devices`, 1)
-		api.count(t, `SELECT count(*) FROM connect.sessions`, 1)
-	})
-	t.Run("unknown handles do not authenticate", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		o := api.loginOptions(t, accounts.RandomValue())
-		auth := newAuthenticator(t)
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(o, auth.assertion(t, o, 5, 1, origin, rp, false)), "", 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.sessions`, 0)
-	})
-	t.Run("concurrent registration transition proof consumption and username races", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth := newAuthenticator(t)
-		options := api.begin(t, "alice")
-		body := auth.registration(t, options, 5, origin, rp)
-		type outcome struct {
-			proof accounts.Options
-			err   error
-		}
-		out := make(chan outcome, 2)
 		var wg sync.WaitGroup
+		results := make(chan accounts.Session, 2)
+		errs := make(chan error, 2)
 		for i := 0; i < 2; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				proof, err := api.service.FinishRegistration(context.Background(), options.CeremonyID, body)
-				out <- outcome{proof, err}
+				result, err := a.service.Login(context.Background(), s.Profile.CIDN, testPassword)
+				results <- result
+				errs <- err
 			}()
 		}
 		wg.Wait()
-		close(out)
-		successes := 0
-		var proof accounts.Options
-		for result := range out {
-			if result.err == nil {
-				successes++
-				proof = result.proof
-			} else if !errors.Is(result.err, accounts.ErrUnauthorized) {
-				t.Fatal("unexpected preparation race result")
+		close(results)
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatal("concurrent login failed", err)
 			}
 		}
-		if successes != 1 {
-			t.Fatal("preparation was not single use")
-		}
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 0)
-		raceProof := func(options []accounts.Options, auths []*authenticator) {
-			bodies := make([]json.RawMessage, len(options))
-			for i, o := range options {
-				bodies[i] = auths[i].assertion(t, o, 5, 0, origin, rp, false)
-			}
-			results := make(chan error, len(options))
-			var workers sync.WaitGroup
-			for i, o := range options {
-				workers.Add(1)
-				go func() {
-					defer workers.Done()
-					_, err := api.service.ProveRegistration(context.Background(), o.CeremonyID, bodies[i])
-					results <- err
-				}()
-			}
-			workers.Wait()
-			close(results)
-			successes := 0
-			for err := range results {
-				if err == nil {
-					successes++
-				} else if !errors.Is(err, accounts.ErrUnauthorized) && !errors.Is(err, accounts.ErrConflict) {
-					t.Fatal("unexpected proof race result")
-				}
-			}
-			if successes != 1 {
-				t.Fatal("enrollment proof race issued multiple sessions")
+		live := 0
+		var current accounts.Session
+		for session := range results {
+			if _, err := a.service.Profile(context.Background(), session.Token); err == nil {
+				live++
+				current = session
 			}
 		}
-		raceProof([]accounts.Options{proof, proof}, []*authenticator{auth, auth})
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-		resetAccounts(t, db)
-		oneAuth, twoAuth := newAuthenticator(t), newAuthenticator(t)
-		one := api.prepare(t, api.begin(t, "bob"), oneAuth)
-		two := api.prepare(t, api.begin(t, "bob"), twoAuth)
-		raceProof([]accounts.Options{one, two}, []*authenticator{oneAuth, twoAuth})
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-	})
-	t.Run("concurrent credential reuse cannot create partial accounts", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth := newAuthenticator(t)
-		options := []accounts.Options{api.prepare(t, api.begin(t, "alice"), auth), api.prepare(t, api.begin(t, "bob"), auth)}
-		bodies := []json.RawMessage{auth.assertion(t, options[0], 5, 0, origin, rp, false), auth.assertion(t, options[1], 5, 0, origin, rp, false)}
-		var wg sync.WaitGroup
-		out := make(chan error, 2)
-		for i, o := range options {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, err := api.service.ProveRegistration(context.Background(), o.CeremonyID, bodies[i])
-				out <- err
-			}()
+		if live != 1 {
+			t.Fatal("concurrent login left multiple/no active sessions")
 		}
-		wg.Wait()
-		close(out)
-		successes := 0
-		for err := range out {
-			if err == nil {
-				successes++
-			} else if !errors.Is(err, accounts.ErrConflict) {
-				t.Fatal("unexpected credential race result")
-			}
-		}
-		if successes != 1 {
-			t.Fatal("credential enrolled twice")
-		}
-		api.count(t, `SELECT count(*) FROM connect.accounts`, 1)
-		api.count(t, `SELECT count(*) FROM connect.devices`, 1)
-		api.count(t, `SELECT count(*) FROM connect.sessions`, 1)
-	})
-	t.Run("concurrent login consumption and logout", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, initial := api.enroll(t, "alice")
-		o := api.loginOptions(t, initial.AuthHandle)
-		body := auth.assertion(t, o, 5, 1, origin, rp, false)
-		var wg sync.WaitGroup
-		out := make(chan error, 2)
-		for i := 0; i < 2; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, err := api.service.FinishAuthentication(context.Background(), o.CeremonyID, body)
-				out <- err
-			}()
-		}
-		wg.Wait()
-		close(out)
-		successes := 0
-		for err := range out {
-			if err == nil {
-				successes++
-			} else if !errors.Is(err, accounts.ErrUnauthorized) {
-				t.Fatal("unexpected login race result")
-			}
-		}
-		if successes != 1 {
-			t.Fatal("login replay issued multiple sessions")
-		}
-		api.count(t, `SELECT count(*) FROM connect.sessions WHERE revoked_at IS NULL`, 1)
-		// Logging out the replaced token cannot revoke a later session.
-		api.call(t, "DELETE", "/v1/sessions/current", nil, initial.Token, 401, nil)
-		api.count(t, `SELECT count(*) FROM connect.sessions WHERE revoked_at IS NULL`, 1)
-	})
-
-	t.Run("distinct ceremonies recheck the latest credential counter", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, initial := api.enroll(t, "alice")
-		one := api.loginOptions(t, initial.AuthHandle)
-		two := api.loginOptions(t, initial.AuthHandle)
-		bodies := []json.RawMessage{auth.assertion(t, one, 5, 1, origin, rp, false), auth.assertion(t, two, 5, 1, origin, rp, false)}
-		options := []accounts.Options{one, two}
-		out := make(chan error, 2)
-		var wg sync.WaitGroup
-		for i, o := range options {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, err := api.service.FinishAuthentication(context.Background(), o.CeremonyID, bodies[i])
-				out <- err
-			}()
-		}
-		wg.Wait()
-		close(out)
-		successes := 0
-		for err := range out {
-			if err == nil {
-				successes++
-			} else if !errors.Is(err, accounts.ErrUnauthorized) {
-				t.Fatal("unexpected counter race result")
-			}
-		}
-		if successes != 1 {
-			t.Fatal("stale counter accepted in concurrent login")
-		}
-		api.count(t, `SELECT count(*) FROM connect.sessions WHERE revoked_at IS NULL`, 1)
-	})
-	t.Run("inactive device loses session and login authority", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		auth, initial := api.enroll(t, "alice")
-		o := api.loginOptions(t, initial.AuthHandle)
-		// Model a future atomic authority change directly in the isolated database;
-		// this does not implement or expose a device-transfer endpoint.
-		tx, err := db.Begin()
-		if err != nil {
+		if err := a.service.ChangePassword(context.Background(), current.Token, testPassword, changedPassword); err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Rollback()
-		var accountID string
-		if tx.QueryRow(`SELECT id FROM connect.accounts WHERE id=$1 FOR UPDATE`, initial.Profile.AccountID).Scan(&accountID) != nil {
-			t.Fatal("lock authority")
+		if _, err := repo.Login(context.Background(), stale, accounts.RandomValue(), uuid.NewString()); !errors.Is(err, accounts.ErrUnauthorized) {
+			t.Fatal("stale password proof issued session")
 		}
-		_, err = tx.Exec(`INSERT INTO connect.devices(id,account_id,user_handle,credential_id,credential,auth_handle_digest)
-   SELECT '00000000-0000-4000-8000-000000000001',account_id,decode(repeat('01',16),'hex'),decode(repeat('02',32),'hex'),credential,decode(repeat('03',32),'hex') FROM connect.devices WHERE account_id=$1`, accountID)
-		if err != nil {
-			t.Fatal("seed replacement authority")
+		tokenDigest, _ := accounts.Digest(current.Token)
+		if err := repo.ReplaceCodes(context.Background(), tokenDigest, stale, nil); !errors.Is(err, accounts.ErrUnauthorized) {
+			t.Fatal("revoked session rotated codes")
 		}
-		if _, err = tx.Exec(`UPDATE connect.accounts SET active_device_id='00000000-0000-4000-8000-000000000001' WHERE id=$1`, accountID); err != nil {
-			t.Fatal(err)
-		}
-		if tx.Commit() != nil {
-			t.Fatal("commit authority change")
-		}
-		api.call(t, "GET", "/v1/me", nil, initial.Token, 401, nil)
-		api.call(t, "DELETE", "/v1/sessions/current", nil, initial.Token, 401, nil)
-		api.call(t, "POST", "/v1/authentication/finish", finishBody(o, auth.assertion(t, o, 5, 1, origin, rp, false)), "", 401, nil)
 	})
-	t.Run("device authority enforced and nonempty rollback refused", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		_, first := api.enroll(t, "alice")
-		_, second := api.enroll(t, "bob")
-		if _, err := db.Exec(`UPDATE connect.accounts SET active_device_id=(SELECT active_device_id FROM connect.accounts WHERE id=$1) WHERE id=$2`, second.Profile.AccountID, first.Profile.AccountID); err == nil {
-			t.Fatal("cross-account active device accepted")
-		}
-		provider, err := migrations.New(db)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = provider.Down(context.Background()); err == nil {
-			t.Fatal("nonempty identity rollback succeeded")
-		}
-		api.call(t, "GET", "/v1/me", nil, first.Token, 200, nil)
-	})
-	t.Run("database admission limits cleanup and bounded failure", func(t *testing.T) {
-		api := newAccountAPI(t, db)
-		_, initial := api.enroll(t, "alice")
-		for i := 0; i < 3; i++ {
-			if _, err := api.service.BeginAuthentication(context.Background(), initial.AuthHandle); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := api.service.BeginAuthentication(context.Background(), initial.AuthHandle); !errors.Is(err, accounts.ErrLimited) {
-			t.Fatal("pending device limit ignored")
-		}
-		resetAccounts(t, db)
-		seed, err := api.service.BeginRegistration(context.Background(), "alice")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = db.Exec(`INSERT INTO connect.ceremonies(id,operation,username,user_handle,verifier_session,expires_at)
-  SELECT substr(md5(i::text)||md5(i::text),1,43),operation,username,user_handle,verifier_session,expires_at FROM connect.ceremonies CROSS JOIN generate_series(1,998) i WHERE id=$1`, seed.CeremonyID)
-		if err != nil {
-			t.Fatal("seed ceremony capacity")
-		}
+	t.Run("concurrent code consumption and transaction rollback", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
 		var wg sync.WaitGroup
-		out := make(chan error, 2)
-		for i := 0; i < 2; i++ {
+		errs := make(chan error, 2)
+		for _, code := range s.RecoveryCodes[:2] {
 			wg.Add(1)
-			go func() {
+			go func(code string) {
 				defer wg.Done()
-				_, err := api.service.BeginRegistration(context.Background(), "bob")
-				out <- err
-			}()
+				_, err := a.service.Recover(context.Background(), code, changedPassword)
+				errs <- err
+			}(code)
 		}
 		wg.Wait()
-		close(out)
-		successes, limited := 0, 0
-		for err := range out {
+		close(errs)
+		success, denied := 0, 0
+		for err := range errs {
 			if err == nil {
-				successes++
-			} else if errors.Is(err, accounts.ErrLimited) {
-				limited++
+				success++
+			} else if errors.Is(err, accounts.ErrUnauthorized) {
+				denied++
 			} else {
 				t.Fatal(err)
 			}
 		}
-		if successes != 1 || limited != 1 {
-			t.Fatal("atomic global capacity ignored")
+		if success != 1 || denied != 1 {
+			t.Fatal("two old codes recovered concurrently")
 		}
-		if _, err = db.Exec(`UPDATE connect.ceremonies SET expires_at=clock_timestamp()-interval '1 second'`); err != nil {
+		if countSQL(t, db, `SELECT count(*) FROM connect.recovery_codes`) != 10 || countSQL(t, db, `SELECT count(*) FROM connect.sessions WHERE revoked_at IS NULL`) != 0 {
+			t.Fatal("partial recovery")
+		}
+		active := a.login(t, s.Profile.CIDN, changedPassword)
+		repo := accountspg.New(db)
+		credential, err := repo.Credentials(context.Background(), s.Profile.CIDN)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err = accountspg.New(db).Cleanup(context.Background()); err != nil {
+		digest, _ := accounts.Digest(active.Token)
+		bad := [][]byte{make([]byte, 32), make([]byte, 32)}
+		if err := repo.ReplaceCodes(context.Background(), digest, credential, bad); !errors.Is(err, accounts.ErrUnavailable) {
+			t.Fatal("expected code insertion failure")
+		}
+		if countSQL(t, db, `SELECT count(*) FROM connect.recovery_codes`) != 10 {
+			t.Fatal("failed code replacement removed codes")
+		}
+		if _, err := a.service.Profile(context.Background(), active.Token); err != nil {
+			t.Fatal("failed operation revoked session")
+		}
+	})
+	t.Run("shared throttles capacity cleanup and deadlines", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		repo := accountspg.New(db)
+		digest := make([]byte, 32)
+		for i := 0; i < 10; i++ {
+			if err := repo.Admit(context.Background(), digest, 10); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := accountspg.New(db).Admit(context.Background(), digest, 10); !errors.Is(err, accounts.ErrLimited) {
+			t.Fatal("cross-instance throttle bypass")
+		}
+		execSQL(t, db, `UPDATE connect.auth_limits SET expires_at=clock_timestamp()-interval '1 second'`)
+		if err := repo.Admit(context.Background(), digest, 10); err != nil {
+			t.Fatal("window did not expire")
+		}
+		execSQL(t, db, `INSERT INTO connect.auth_limits(digest,attempts,expires_at) SELECT decode(lpad(to_hex(i),64,'0'),'hex'),1,clock_timestamp()+interval '1 minute' FROM generate_series(1,9999) AS i`)
+		if err := repo.Admit(context.Background(), bytes.Repeat([]byte{255}, 32), 10); !errors.Is(err, accounts.ErrLimited) {
+			t.Fatal("bucket capacity unbounded")
+		}
+		if err := repo.Admit(context.Background(), digest, 10); err != nil {
+			t.Fatal("existing bucket denied at capacity")
+		}
+		execSQL(t, db, `UPDATE connect.auth_limits SET expires_at=clock_timestamp()-interval '1 second'`)
+		execSQL(t, db, `UPDATE connect.sessions SET revoked_at=clock_timestamp()`)
+		if err := repo.Cleanup(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		api.count(t, `SELECT count(*) FROM connect.ceremonies`, 0)
-		blocked, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer stop()
+		if countSQL(t, db, `SELECT count(*) FROM connect.auth_limits`) != 9000 || countSQL(t, db, `SELECT count(*) FROM connect.sessions`) != 0 {
+			t.Fatal("cleanup not bounded")
+		}
+		if countSQL(t, db, `SELECT count(*) FROM connect.accounts`) != 1 {
+			t.Fatal("cleanup removed identity")
+		}
+		active := a.login(t, s.Profile.CIDN, testPassword)
 		tx, err := db.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		if _, err = tx.Exec(`LOCK TABLE connect.sessions IN ACCESS EXCLUSIVE MODE`); err != nil {
+		if _, err = tx.Exec(`SELECT id FROM connect.accounts WHERE id=$1 FOR UPDATE`, s.Profile.AccountID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = api.service.Profile(blocked, initial.Token); !errors.Is(err, accounts.ErrUnavailable) {
-			t.Fatal("blocked database did not fail closed")
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if _, err := repo.Rename(ctx, mustDigest(t, active.Token), "blocked"); !errors.Is(err, accounts.ErrUnavailable) || time.Since(start) > time.Second {
+			t.Fatal("database deadline not enforced")
 		}
 	})
+	t.Run("legacy routes retired and invalid requests", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		a.call(t, "POST", "/v1/accounts/registration/options", map[string]string{"username": "alice"}, "", 404, nil)
+		a.call(t, "PUT", "/v2/me", nil, "", 405, nil)
+		a.call(t, "POST", "/v2/sessions?token=ignored", map[string]string{}, "", 400, nil)
+		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "alice", "password": "passwordpassword"}, "", 400, nil)
+		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "alice", "password": "short"}, "", 400, nil)
+	})
 }
-
-func testAccountOutage(t *testing.T, db *sql.DB) {
-	service, err := accounts.New(accountspg.New(db), rp, []string{origin}, nil)
+func mustDigest(t *testing.T, token string) []byte {
+	t.Helper()
+	digest, err := accounts.Digest(token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httpserver.New("unused", httpserver.Options{RegisterRoutes: service.RegisterRoutes})
-	server := httptest.NewTLSServer(srv.Handler)
-	defer server.Close()
-	api := &accountAPI{service: service, server: server, db: db}
-	api.call(t, "GET", "/v1/me", nil, accounts.RandomValue(), 503, nil)
-	api.call(t, "DELETE", "/v1/sessions/current", nil, accounts.RandomValue(), 503, nil)
-	api.call(t, "POST", "/v1/accounts/registration/options", map[string]string{"username": "alice"}, "", 503, nil)
-	api.call(t, "POST", "/v1/authentication/options", map[string]string{"auth_handle": accounts.RandomValue()}, "", 503, nil)
-	api.call(t, "POST", "/v1/accounts/registration/finish", map[string]any{"ceremony_id": accounts.RandomValue(), "credential": map[string]any{}}, "", 503, nil)
-	api.call(t, "POST", "/v1/accounts/registration/proof", map[string]any{"ceremony_id": accounts.RandomValue(), "credential": map[string]any{}}, "", 503, nil)
-	api.call(t, "POST", "/v1/authentication/finish", map[string]any{"ceremony_id": accounts.RandomValue(), "credential": map[string]any{}}, "", 503, nil)
+	return digest
+}
+func testAccountOutage(t *testing.T, db *sql.DB) {
+	service := accounts.New(accountspg.New(db))
+	if _, err := service.Register(context.Background(), "unavailable", testPassword); !errors.Is(err, accounts.ErrUnavailable) {
+		t.Fatal("outage allowed registration")
+	}
+	if _, err := service.Login(context.Background(), "0123456789", testPassword); !errors.Is(err, accounts.ErrUnavailable) {
+		t.Fatal("outage allowed login")
+	}
+	if _, err := service.Profile(context.Background(), accounts.RandomValue()); !errors.Is(err, accounts.ErrUnavailable) {
+		t.Fatal("outage allowed profile")
+	}
+	if _, err := service.Recover(context.Background(), strings.Repeat("ab", 16), testPassword); !errors.Is(err, accounts.ErrUnavailable) {
+		t.Fatal("outage allowed recovery")
+	}
 }
