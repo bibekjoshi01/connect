@@ -5,13 +5,13 @@
 - Manually installed PostgreSQL; native integration is verified with major version 16.
 - Make, Bash, Git and curl for build commands and manual HTTPS verification.
 
-Direct Go dependencies/checksums are pinned in `backend/go.mod` and `backend/go.sum`:
+Direct Go dependencies/checksums are pinned in `go.mod` and `go.sum`:
 UUID, pgx, Goose, x/crypto (Argon2id) and x/text (NFC).
-The vulnerability scanner is pinned in `backend/Makefile`.
-Use `make backend-check backend-integration backend-security`.
+The vulnerability scanner is pinned in `Makefile`.
+Use `make check integration security`.
 
 The API always requires HTTPS and valid TLS files. PostgreSQL roles/databases and
-server lifecycle are manual; [setup](../../infrastructure/README.md) describes the
+server lifecycle are manual; [setup](../../infra/postgresql.md) describes the
 application database and separate empty `connect_test` fixture.
 
 Server CI uses host PostgreSQL on Ubuntu 24.04 and generates a CI-only database

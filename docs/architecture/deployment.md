@@ -10,13 +10,13 @@ deployment remains unimplemented and requires later approval.
 phone. Its `native-engine` is a portable native library intended for inclusion in that
 application later; it is not a remotely hosted RTC processing service.
 
-This `connect-server` repository owns the separate Go server in `backend/`. It implements account operations;
+This `connect-server` repository owns the separate Go server in `src/`. It implements account operations;
 authenticated signaling remains a future stage. PostgreSQL stores server data, Redis is optional and
 needs a demonstrated use, and coturn provides standard STUN/TURN infrastructure.
 Server components do not require a Flutter installation in their release image.
 
 `contracts` holds shared API definitions used by the server and mobile client;
-it has no runtime process. `infrastructure` owns independently managed dependency
+it has no runtime process. `infra` owns independently managed dependency
 services. Both live at the repository root, outside application source.
 The two repositories have independent builds and deployments. The server owns
 the canonical contract and the client pins a reviewed revision.

@@ -6,8 +6,7 @@ from pathlib import Path
 import sys
 from urllib.parse import urlsplit
 
-BACKEND = Path(__file__).resolve().parents[1]
-ROOT = BACKEND.parent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_environment(required="DATABASE_URL"):
@@ -85,8 +84,8 @@ def main():
         args += ["./tests/integration"]
     else:
         env = load_environment()
-        args = ["go", "run", "./cmd/api"] if action == "run" else ["go", "run", "./cmd/migrate", sys.argv[2]]
-    os.chdir(BACKEND)
+        args = ["go", "run", "./src/api"] if action == "run" else ["go", "run", "./src/migrate", sys.argv[2]]
+    os.chdir(ROOT)
     os.execvpe("go", args, env)
 
 

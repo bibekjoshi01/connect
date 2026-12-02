@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"connect.local/api/internal/config"
+	"connect.local/api/src/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )

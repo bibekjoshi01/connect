@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"connect.local/api/internal/config"
-	"connect.local/api/internal/database"
-	"connect.local/api/migrations"
+	"connect.local/api/src/config"
+	"connect.local/api/src/database"
+	"connect.local/api/src/migrations"
 )
 
 func main() {

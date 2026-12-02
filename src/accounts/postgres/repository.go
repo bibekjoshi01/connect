@@ -7,7 +7,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"connect.local/api/internal/accounts"
+	"connect.local/api/src/accounts"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

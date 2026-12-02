@@ -41,7 +41,7 @@ class EnvironmentTests(unittest.TestCase):
                             dev.main()
                 command, args, env = execute.call_args.args
                 self.assertEqual(command, "go")
-                self.assertEqual(args, ["go", "run", "./cmd/api"])
+                self.assertEqual(args, ["go", "run", "./src/api"])
                 self.assertEqual(env["DATABASE_URL"], url)
                 self.assertEqual(env["APP_ENV"], app_env)
 

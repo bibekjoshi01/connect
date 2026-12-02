@@ -47,7 +47,7 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 	_ = listener.Close()
 	binary := os.Getenv("CONNECT_API_TEST_BINARY")
 	if binary == "" {
-		t.Fatal("Use make integration in backend/ to build and select the test executable")
+		t.Fatal("Use make integration at the server root to build and select the test executable")
 	}
 	binary, err = filepath.Abs(binary)
 	if err != nil {
@@ -63,7 +63,7 @@ func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if cmd.Start() != nil {
-		t.Fatal("start built API; run make api-integration to build its prerequisite")
+		t.Fatal("start built API; run make integration to build its prerequisite")
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

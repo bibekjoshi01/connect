@@ -5,7 +5,7 @@ Unchecked items have not been manually verified in this review. The existing
 platform includes the Stage 2 backend and a separate client-repository UI preview. Backend account
 cases are now covered by synthetic HTTPS/PostgreSQL integration tests; their
 manual checkboxes remain unexecuted. Android account cases remain future work.
-See the [backend README](../../backend/README.md) for v2 authentication/TLS settings.
+See the [backend README](../../README.md) for v2 authentication/TLS settings.
 Earlier WebAuthn acceptance items are superseded by the current password design.
 
 ## Prerequisites and automated baseline
@@ -15,8 +15,8 @@ Earlier WebAuthn acceptance items are superseded by the current password design.
 - [ ] Run the relevant baseline checks and record their exit results:
 
 ```bash
-make backend-lint backend-test backend-build
-make backend-integration
+make lint test build
+make integration
 ```
 
 The integration target requires a manually created empty local `connect_test`
@@ -26,19 +26,19 @@ bind loopback ports. A blocked tool or skipped suite is not a passing check.
 ## Backend startup and dependency checks
 
 Start PostgreSQL manually and configure `.env` using the
-[database setup guide](../../infrastructure/README.md). Apply migrations and run the API:
+[database setup guide](../../infra/postgresql.md). Apply migrations and run the API:
 
 ```bash
 make env
 # Configure DATABASE_URL and TLS paths in .env.
-make api-migrate
-make api-migrate ARGS=status
+make migrate
+make migrate ARGS=status
 # Set API_TLS_CERT_FILE and API_TLS_KEY_FILE in .env before starting the API.
-make api-run
+make run
 ```
 
 `make env` preserves an existing `.env`. Never paste that file, connection URLs,
-or credentials into review evidence. `api-run` occupies this terminal.
+or credentials into review evidence. `make run` occupies this terminal.
 
 In a second terminal, set `CONNECT_CA_FILE` to the absolute path of the CA
 certificate trusted for this local server. If the system already trusts the CA,
@@ -84,7 +84,7 @@ curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
   no connection URL, password or request body.
 
 Do not manually roll back a database containing data you want to retain.
-Rollback/reapply and concurrent migrations belong in `make backend-integration`'s
+Rollback/reapply and concurrent migrations belong in `make integration`'s
 dedicated empty native test database. PostgreSQL lifecycle is managed manually;
 project commands do not create, stop or delete its server.
 
@@ -117,7 +117,7 @@ variables. Never disable certificate verification or capture credentials in repo
 - [ ] Login using the recovered CIDN/new password. Confirm identity is preserved.
 - [ ] Review automated concurrent login/recovery, stale credential, rollback,
   migration guard, exact expiry, request validation, throttle/capacity and database
-  outage assertions in `backend/tests/integration/accounts_test.go`.
+  outage assertions in `tests/integration/accounts_test.go`.
 - [ ] Logs, metrics and errors contain no passwords, tokens, recovery codes,
   account identifiers or database credentials. Account responses use `no-store`.
 - [ ] The single `00001_auth_accounts.sql` migration creates all auth tables
@@ -127,7 +127,7 @@ variables. Never disable certificate verification or capture credentials in repo
   an old schema-only version 1 must not report ready. Review a separate transition
   if existing data must be retained; do not edit its version history to bypass this.
 
-Run `make backend-check backend-integration backend-security`. For individual
+Run `make check integration security`. For individual
 integration behavior, use `TEST_RUN` as described in the backend README. Exact
 expiry is tested by controlled timestamps in the isolated database; don't wait a
 week or alter a real account's database manually. Record manual observations

@@ -13,17 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"connect.local/api/internal/config"
-	"connect.local/api/internal/database"
-	"connect.local/api/internal/httpserver"
-	"connect.local/api/migrations"
+	"connect.local/api/src/config"
+	"connect.local/api/src/database"
+	"connect.local/api/src/httpserver"
+	"connect.local/api/src/migrations"
 )
 
 func TestPostgresFoundation(t *testing.T) {
 	raw := os.Getenv("TEST_DATABASE_URL")
 	u, err := url.Parse(raw)
 	if err != nil || u == nil || u.Path != "/connect_test" || (u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") {
-		t.Fatal("Use make backend-integration with a dedicated local connect_test database")
+		t.Fatal("Use make integration with a dedicated local connect_test database")
 	}
 	if regular := os.Getenv("DATABASE_URL"); regular != "" {
 		app, err := url.Parse(regular)

@@ -22,3 +22,7 @@ __pycache__/
 **/.idea/
 *.iml
 .vscode
+
+# Keep the certificate folder, never its contents.
+/certs/*
+!/certs/.gitkeep

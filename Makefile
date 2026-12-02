@@ -1,27 +1,58 @@
 SHELL := /bin/bash
+.DEFAULT_GOAL := help
+GO ?= go
+PYTHON ?= python3
+GOVULNCHECK_VERSION := v1.10.0
+ROOT_DIR := $(CURDIR)
+BUILD_DIR := $(ROOT_DIR)/.build
+export GOCACHE := $(ROOT_DIR)/.cache/go-build
+export GOMODCACHE := $(ROOT_DIR)/.cache/go-mod
+export CONNECT_API_TEST_BINARY := $(BUILD_DIR)/connect-api
 
-.PHONY: help build check format env backend-run backend-build backend-test backend-lint backend-migrate backend-integration backend-check backend-security api-run api-build api-test api-lint api-migrate api-integration
+.PHONY: help env run migrate build test lint check format integration security
 
 help:
-	@echo 'Connect server: Go backend, canonical API contracts and manual PostgreSQL setup.'
-	@echo 'Commands: backend-run, backend-migrate, backend-check, backend-integration, backend-security.'
-	@echo 'Mobile and native engine source lives in the separate connect-client repository.'
-
-build: backend-build
-check: backend-check
-
-format:
-	$(MAKE) -C backend format
+	@echo 'Run these commands from the connect-server root:'
+	@echo '  make env          Create .env if missing'
+	@echo '  make migrate      Apply database migrations (ARGS=status or ARGS=down optional)'
+	@echo '  make run          Start the HTTPS API using .env'
+	@echo '  make build        Build API and migration executables in .build/'
+	@echo '  make test         Run Python and Go unit tests'
+	@echo '  make lint         Check Go formatting and run go vet'
+	@echo '  make check        Run lint, unit tests and builds'
+	@echo '  make format       Format Go source'
+	@echo '  make integration  Test against a separate empty local connect_test database'
+	@echo '  make security     Scan Go dependencies for vulnerabilities'
 
 env:
-	$(MAKE) -C backend env
+	$(PYTHON) scripts/dev.py env
 
-backend-run backend-build backend-test backend-lint backend-migrate backend-integration backend-check backend-security:
-	$(MAKE) -C backend $(patsubst backend-%,%,$@)
+run:
+	$(PYTHON) scripts/dev.py run
 
-api-run: backend-run
-api-build: backend-build
-api-test: backend-test
-api-lint: backend-lint
-api-migrate: backend-migrate
-api-integration: backend-integration
+migrate:
+	$(PYTHON) scripts/dev.py migrate $(or $(ARGS),up)
+
+build:
+	mkdir -p "$(BUILD_DIR)"
+	$(GO) build -trimpath -o "$(BUILD_DIR)/connect-api" ./src/api
+	$(GO) build -trimpath -o "$(BUILD_DIR)/connect-migrate" ./src/migrate
+
+test:
+	$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
+	$(GO) test -race -count=1 ./...
+
+lint:
+	@test -z "$$(gofmt -l src tests)" || (echo 'Run make format'; exit 1)
+	$(GO) vet ./...
+
+check: lint test build
+
+format:
+	gofmt -w src tests
+
+integration: build
+	$(PYTHON) scripts/dev.py integration
+
+security:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...

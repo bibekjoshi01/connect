@@ -12,12 +12,12 @@ import (
 	"syscall"
 	"time"
 
-	"connect.local/api/internal/accounts"
-	accountspg "connect.local/api/internal/accounts/postgres"
-	"connect.local/api/internal/config"
-	"connect.local/api/internal/database"
-	"connect.local/api/internal/httpserver"
-	"connect.local/api/migrations"
+	"connect.local/api/src/accounts"
+	accountspg "connect.local/api/src/accounts/postgres"
+	"connect.local/api/src/config"
+	"connect.local/api/src/database"
+	"connect.local/api/src/httpserver"
+	"connect.local/api/src/migrations"
 )
 
 func main() {

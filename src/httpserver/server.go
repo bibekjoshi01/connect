@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"connect.local/api/internal/observability"
+	"connect.local/api/src/observability"
 )
 
 type Options struct {

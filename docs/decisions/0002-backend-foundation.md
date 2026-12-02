@@ -2,7 +2,7 @@
 
 > Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
 > integration tests now use manually managed PostgreSQL; Compose files and
-> infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).
+> infrastructure bootstrap/CI were removed. See [manual setup](../../infra/postgresql.md).
 > Earlier container-related decisions and results below are historical.
 
 

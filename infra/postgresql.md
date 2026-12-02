@@ -23,8 +23,8 @@ remote connections require `sslmode=verify-full` with a trusted matching server.
 Configure the API TLS certificate/key paths, then from the repository root:
 
 ```bash
-make backend-migrate
-make backend-run
+make migrate
+make run
 ```
 
 ## Integration test database
@@ -38,7 +38,7 @@ CREATE DATABASE connect_test OWNER connect_test;
 ```
 
 Set `TEST_DATABASE_URL` in the ignored root `.env` to that database's connection
-URL, then run `make backend-integration`. Its name must be `connect_test`, its
+URL, then run `make integration`. Its name must be `connect_test`, its
 host must be loopback, and it must differ from `DATABASE_URL`. Tests refuse an
 existing schema or a concurrent test run. Successful runs remove their own schema
 and migration history, leaving the manually created database available for reuse.

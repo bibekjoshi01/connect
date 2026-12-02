@@ -1,4 +1,4 @@
-# Rendered by make env to .build/coturn/turnserver.conf.
+# Reference configuration for future manual TURN setup.
 # LOCAL CONTAINER TESTS ONLY. Host ports are published only on 127.0.0.1.
 listening-port=3478
 min-port=49160

@@ -5,9 +5,14 @@
 > `connect-server` while preserving independent component builds.
 
 
+> Server layout update, 2026-12-02: packages and entry points now live directly
+> under `src/`; `go.mod`, scripts and integration tests live at the repository root.
+> One root Makefile and README replace the component-level copies. See the
+> [current setup guide](../../README.md) for commands.
+
 > Current setup update, 2026-12-02: the reviewer deferred Docker. Backend and
 > integration tests now use manually managed PostgreSQL; Compose files and
-> infrastructure bootstrap/CI were removed. See [manual setup](../../infrastructure/README.md).
+> infrastructure bootstrap/CI were removed. See [manual setup](../../infra/postgresql.md).
 > Earlier container-related decisions and results below are historical.
 
 

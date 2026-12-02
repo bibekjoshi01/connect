@@ -1,57 +1,86 @@
 # Connect Server
 
-Go backend for Connect: account authentication, permanent CIDN identities,
-revocable sessions, PostgreSQL storage and versioned APIs.
+Go API for Connect accounts, CIDN login, seven-day sessions and recovery codes.
+The Flutter application lives in [connect-client](https://github.com/bibekjoshi01/connect-client).
 
-The Android application and portable C++ engine live in
-[connect-client](https://github.com/bibekjoshi01/connect-client). This repository
-builds without Flutter, Android SDK/NDK or a C++ toolchain.
+## Setup and run
+
+Install Go 1.26.11, Python 3.10+, Make and PostgreSQL. Start PostgreSQL manually.
+Use your existing database, or follow the [PostgreSQL setup](infra/postgresql.md)
+to create a role and database.
+
+Run all commands from this repository's root:
+
+```bash
+make env
+```
+
+Edit `.env` and set:
+
+- `DATABASE_URL`: your PostgreSQL connection URL, including database name and credentials.
+- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: absolute paths to your HTTPS certificate and private key.
+- `API_LISTEN_ADDR`: where the API listens; defaults to `127.0.0.1:8443`.
+- `APP_ENV`: `development` locally or `production` on your server.
+
+Keep TLS files in `certs/` and point the two TLS settings to their absolute paths.
+Only `certs/.gitkeep` is tracked; certificates and keys are ignored.
+Clients must trust the certificate and its hostname/IP. Private settings stay outside Git. Remote and production PostgreSQL connections
+require verified TLS (`sslmode=verify-full`).
+
+Apply migrations once before the first run, then start the API:
+
+```bash
+make migrate
+make run
+```
+
+Open `https://127.0.0.1:8443/healthz` (adjust the address to match `.env`).
+Stop with Ctrl+C. Authentication is always enabled. The same commands and `.env`
+keys apply locally and in production. Process environment overrides `.env`.
+Migrations run explicitly; API startup does not apply them.
+
+## Commands
+
+```bash
+make help                 # List commands
+make run                  # Start the API
+make migrate              # Apply migrations
+make migrate ARGS=status  # Show migration status
+make build                # Build .build/connect-api and .build/connect-migrate
+make check                # Formatting, vet, unit tests and builds
+make format               # Format Go code
+make security             # Scan dependencies (requires network access)
+make integration          # Run PostgreSQL and HTTPS integration tests
+```
+
+Integration tests require a separate, empty local `connect_test` database configured
+in `TEST_DATABASE_URL`. See [database setup](infra/postgresql.md) and the
+[manual API checklist](docs/development/manual-testing.md).
+PostgreSQL is the only service needed for authentication; Redis and TURN are for
+future work.
+
+## Layout
 
 ```text
-backend/          Go API, database migrations, scripts and tests
-contracts/        Canonical versioned API definitions for both teams
-infrastructure/   Manual PostgreSQL setup and future TURN reference
-docs/             Server architecture, approvals and validation records
+src/
+  api/            API entry point
+  migrate/        Migration entry point
+  accounts/       Account behavior and PostgreSQL adapter
+  config/         Configuration
+  database/       Database connections
+  httpserver/     HTTP routing and middleware
+  observability/  Metrics
+  migrations/     Embedded SQL migrations
+scripts/          Environment loader and its tests
+tests/            Integration tests
+infra/            Manual service setup and future TURN reference
+certs/            Local TLS files (only .gitkeep is tracked)
+contracts/        Canonical API definitions shared with the client team
+docs/             Design decisions and detailed guides
+go.mod            Go module and dependencies
+Makefile          All development commands
 ```
 
-## Run
-
-Requirements: Go 1.26.11, Python 3.10+, Make and manually installed PostgreSQL.
-Configure the root `.env` from [.env.example](.env.example), including
-`DATABASE_URL` and TLS certificate/key paths. See
-[manual database setup](infrastructure/README.md).
-
-On first setup, run `make env`, configure its values, then run
-`make backend-migrate`. Start the backend with:
-
-```bash
-make backend-run
-```
-
-The API uses HTTPS at `API_LISTEN_ADDR` from the environment or `.env`
-(default `127.0.0.1:8443`), with authentication always enabled.
-The same command and configuration keys apply in development and production.
-Stop with Ctrl+C. PostgreSQL lifecycle is managed manually.
-
-## Verify
-
-```bash
-make backend-check
-make backend-integration
-make backend-security
-```
-
-Integration tests require a separate empty local `connect_test` database in
-`TEST_DATABASE_URL`. They never use the application database. See the
-[backend guide](backend/README.md) and [manual checklist](docs/development/manual-testing.md).
-
-## Client contract
-
-[contracts/rest/accounts-v2.openapi.yaml](contracts/rest/accounts-v2.openapi.yaml)
-is the authoritative auth API. The client repository pins a server revision;
-coordinate changes to request/response/error behavior with the mobile team.
-Client source and mobile/native CI are not part of the server repository.
-
-Private `.env`, keys, certificates, caches and local data remain ignored.
-The existing server history is preserved; client source was extracted separately.
-Repository separation is documented in [decision 0004](docs/decisions/0004-repository-separation.md).
+The [auth OpenAPI contract](contracts/rest/accounts-v2.openapi.yaml) defines requests
+and responses. See [contract ownership](contracts/api-contracts.md) for coordination
+with the client team.

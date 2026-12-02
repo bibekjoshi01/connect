@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"connect.local/api/internal/accounts"
-	accountspg "connect.local/api/internal/accounts/postgres"
-	"connect.local/api/internal/httpserver"
-	"connect.local/api/migrations"
+	"connect.local/api/src/accounts"
+	accountspg "connect.local/api/src/accounts/postgres"
+	"connect.local/api/src/httpserver"
+	"connect.local/api/src/migrations"
 	"github.com/google/uuid"
 )
 
