@@ -18,6 +18,7 @@ import (
 	"connect.local/api/src/database"
 	"connect.local/api/src/httpserver"
 	"connect.local/api/src/migrations"
+	"connect.local/api/src/observability"
 )
 
 func main() {
@@ -50,13 +51,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	accountService := accounts.New(accountspg.New(db))
+	metrics := &observability.Metrics{}
+	accountService := accounts.New(accountspg.New(db), accounts.WithObserver(observability.NewAuthMonitor(logger, metrics)))
 	registerRoutes := accountService.RegisterRoutes
 	if cfg.Environment == "development" {
 		registerRoutes = accountService.RegisterDevelopmentRoutes
 	}
 	srv := httpserver.New(cfg.ListenAddr, httpserver.Options{
 		Environment:    cfg.Environment,
+		Metrics:        metrics,
 		Ready:          func(ctx context.Context) error { return database.Ready(ctx, db, migrations.LatestVersion) },
 		ReadyTimeout:   cfg.DBReadyTimeout,
 		DatabaseStats:  db.Stats,

@@ -118,6 +118,11 @@ func bearer(r *http.Request) (string, error) {
 	return parts[1], nil
 }
 func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if event, ok := requestEvent(r); ok && a.service.observer != nil {
+		response := &observedResponse{ResponseWriter: w}
+		w = response
+		defer func() { a.service.observeResponse(event, response.status) }()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -216,7 +221,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, ErrInvalid)
 			return
 		}
-		result, err := a.service.Login(ctx, body.CIDN, body.Password)
+		result, err := a.service.Login(ctx, body.CIDN, body.Password, peer)
 		if err != nil {
 			failure(w, err)
 			return

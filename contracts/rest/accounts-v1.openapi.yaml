@@ -10,7 +10,11 @@ info:
     Recovery returns CIDN and new codes, revokes all sessions and requires normal login.
     All responses carry Cache-Control no-store. No credentials belong in query strings.
     Unknown/duplicate/missing/null JSON fields, invalid UTF-8 and bodies over 32 KiB
-    are rejected. This is the first account API version. Operational endpoints are unchanged.
+    are rejected. Password creation/reset screens an embedded offline common-password list.
+    Login throttling is scoped to direct source IP plus CIDN, not the CIDN globally;
+    ten attempts per minute per pair are shared across replicas. Source and KDF limits also apply.
+    A different source remains usable; clients sharing a public IP share limits.
+    This is the first account API version. Operational endpoints are unchanged.
     See docs/development.md for development, security and migration guidance.
 servers:
   - url: /

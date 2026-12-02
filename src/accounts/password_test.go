@@ -33,7 +33,7 @@ func TestCIDNValidation(t *testing.T) {
 }
 func TestPasswordPolicyAndHashing(t *testing.T) {
 	profile := Profile{Username: "long_username_123", CIDN: "0123456789"}
-	for _, raw := range []string{"", "short password", "passwordpassword", "long_username_123", strings.Repeat("a", 129), string([]byte{0xff})} {
+	for _, raw := range []string{"", "short password", "passwordpassword", "long_username_123", strings.Repeat("a", 15), strings.Repeat("1", 15), strings.Repeat(" ", 15), strings.Repeat("a", 129), string([]byte{0xff})} {
 		if _, err := passwordForCreation(raw, profile); err == nil {
 			t.Fatal("accepted invalid password")
 		}
@@ -58,8 +58,8 @@ func TestPasswordPolicyAndHashing(t *testing.T) {
 	if verifyPassword(normalized, PasswordHash{}) {
 		t.Fatal("accepted malformed credential")
 	}
-	if _, err := passwordForCreation(strings.Repeat("a", 15), profile); err != nil {
-		t.Fatal("unexpected composition rule")
+	if _, err := passwordForCreation("a distinctive phrase with spaces", profile); err != nil {
+		t.Fatal("valid passphrase rejected")
 	}
 }
 func TestRecoveryCodeFormat(t *testing.T) {

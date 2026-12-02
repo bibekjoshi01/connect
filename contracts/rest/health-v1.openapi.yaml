@@ -53,7 +53,7 @@ paths:
   /metrics:
     get:
       operationId: getOperationalMetrics
-      summary: Fixed operational counters and database pool gauges without user labels
+      summary: Fixed operational/auth-event counters and database pool gauges without user labels
       responses:
         '200':
           description: Prometheus text exposition; keep private

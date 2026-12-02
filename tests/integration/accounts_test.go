@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	accountspg "connect.local/api/src/accounts/postgres"
 	"connect.local/api/src/httpserver"
 	"connect.local/api/src/migrations"
+	"connect.local/api/src/observability"
 	"github.com/google/uuid"
 )
 
@@ -30,6 +32,7 @@ type accountAPI struct {
 	service *accounts.Service
 	server  *httptest.Server
 	db      *sql.DB
+	logs    *bytes.Buffer
 }
 
 func resetAccounts(t *testing.T, db *sql.DB) {
@@ -41,11 +44,14 @@ func resetAccounts(t *testing.T, db *sql.DB) {
 func newAccountAPI(t *testing.T, db *sql.DB) *accountAPI {
 	t.Helper()
 	resetAccounts(t, db)
-	service := accounts.New(accountspg.New(db))
-	srv := httpserver.New("unused", httpserver.Options{RegisterRoutes: service.RegisterRoutes})
+	logs := &bytes.Buffer{}
+	metrics := &observability.Metrics{}
+	monitor := observability.NewAuthMonitor(slog.New(slog.NewJSONHandler(logs, nil)), metrics)
+	service := accounts.New(accountspg.New(db), accounts.WithObserver(monitor))
+	srv := httpserver.New("unused", httpserver.Options{RegisterRoutes: service.RegisterRoutes, Metrics: metrics})
 	server := httptest.NewTLSServer(srv.Handler)
 	t.Cleanup(server.Close)
-	return &accountAPI{service: service, server: server, db: db}
+	return &accountAPI{service: service, server: server, db: db, logs: logs}
 }
 func (a *accountAPI) call(t *testing.T, method, path string, body any, token string, want int, target any) []byte {
 	t.Helper()
@@ -275,7 +281,7 @@ func testAccounts(t *testing.T, db *sql.DB) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				result, err := a.service.Login(context.Background(), s.Profile.CIDN, testPassword)
+				result, err := a.service.Login(context.Background(), s.Profile.CIDN, testPassword, "127.0.0.1")
 				results <- result
 				errs <- err
 			}()
@@ -359,6 +365,100 @@ func testAccounts(t *testing.T, db *sql.DB) {
 			t.Fatal("failed operation revoked session")
 		}
 	})
+	t.Run("blocked passwords cannot be introduced by signup change or recovery", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		weak := strings.Repeat("a", 15)
+		a.call(t, "POST", "/v1/accounts", map[string]string{"username": "weak_repeat", "password": weak}, "", 400, nil)
+		a.call(t, "POST", "/v1/me/password", map[string]string{"current_password": testPassword, "new_password": weak}, s.Token, 400, nil)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": weak}, "", 400, nil)
+		a.call(t, "GET", "/v1/me", nil, s.Token, 200, nil)
+		if countSQL(t, db, `SELECT count(*) FROM connect.accounts`) != 1 {
+			t.Fatal("weak signup created an account")
+		}
+		// Failed screening must not consume the recovery code or replace credentials.
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": changedPassword}, "", 200, nil)
+		a.login(t, s.Profile.CIDN, changedPassword)
+	})
+
+	t.Run("login limits isolate sources and cannot be bypassed across replicas", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		replica := accounts.New(accountspg.New(db))
+		otherMux := http.NewServeMux()
+		replica.RegisterRoutes(otherMux)
+		call := func(handler http.Handler, peer, password string, want int) {
+			t.Helper()
+			body, _ := json.Marshal(map[string]string{"cidn": s.Profile.CIDN, "password": password})
+			r := httptest.NewRequest("POST", "https://connect.test/v1/sessions", bytes.NewReader(body))
+			r.RemoteAddr = peer
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-Forwarded-For", "203.0.113.77")
+			r.Header.Set("X-Real-IP", "203.0.113.77")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Fatalf("login status = %d, want %d", w.Code, want)
+			}
+		}
+		for i := 0; i < 10; i++ {
+			call(a.server.Config.Handler, "192.0.2.8:1234", "wrong", 401)
+		}
+		call(otherMux, "[::ffff:192.0.2.8]:4321", testPassword, 429)
+		// Correct credentials remain usable from a different direct connection source.
+		call(a.server.Config.Handler, "203.0.113.77:5555", testPassword, 200)
+		if _, err := a.service.Profile(context.Background(), s.Token); !errors.Is(err, accounts.ErrUnauthorized) {
+			t.Fatal("successful owner login did not revoke the old session")
+		}
+		execSQL(t, db, `UPDATE connect.auth_limits SET expires_at=clock_timestamp()-interval '1 second'`)
+		call(otherMux, "192.0.2.8:6789", testPassword, 200)
+	})
+
+	t.Run("auth events and metrics never expose credentials or identities", func(t *testing.T) {
+		a := newAccountAPI(t, db)
+		s := a.register(t, "alice")
+		a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": "wrong"}, "", 401, nil)
+		first := a.login(t, s.Profile.CIDN, testPassword)
+		a.call(t, "POST", "/v1/me/password", map[string]string{"current_password": testPassword, "new_password": changedPassword}, first.Token, 204, nil)
+		second := a.login(t, s.Profile.CIDN, changedPassword)
+		var rotated struct {
+			Codes []string `json:"recovery_codes"`
+		}
+		a.call(t, "POST", "/v1/me/recovery-codes", map[string]string{"current_password": changedPassword}, second.Token, 200, &rotated)
+		var recovered accounts.Recovery
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": rotated.Codes[0], "new_password": testPassword}, "", 200, &recovered)
+		third := a.login(t, s.Profile.CIDN, testPassword)
+		a.call(t, "DELETE", "/v1/sessions/current", nil, third.Token, 204, nil)
+		a.call(t, "GET", "/v1/me?secret=canary_query_value", nil, "", 400, nil)
+		metrics := string(a.call(t, "GET", "/metrics", nil, "", 200, nil))
+		for _, expected := range []string{
+			`connect_auth_events_total{event="login",outcome="unauthorized"} 1`,
+			`connect_auth_events_total{event="login",outcome="success"} 3`,
+			`connect_auth_events_total{event="password_change",outcome="success"} 1`,
+			`connect_auth_events_total{event="code_rotation",outcome="success"} 1`,
+			`connect_auth_events_total{event="recovery",outcome="success"} 1`,
+			`connect_auth_events_total{event="session_revocation",outcome="success"} 6`,
+		} {
+			if !strings.Contains(metrics, expected) {
+				t.Fatal("missing auth metric: " + expected)
+			}
+		}
+		for _, event := range []string{"registration", "login", "password_change", "code_rotation", "recovery", "logout", "session_revocation"} {
+			if !strings.Contains(a.logs.String(), `"event":"`+event+`"`) {
+				t.Fatal("missing security event: " + event)
+			}
+		}
+		private := []string{s.Profile.CIDN, s.Profile.AccountID, s.Profile.Username, s.Token, first.Token, second.Token, third.Token, testPassword, changedPassword, "canary_query_value", "127.0.0.1"}
+		private = append(private, s.RecoveryCodes...)
+		private = append(private, rotated.Codes...)
+		private = append(private, recovered.RecoveryCodes...)
+		for _, value := range private {
+			if strings.Contains(a.logs.String(), value) || strings.Contains(metrics, value) {
+				t.Fatal("security monitoring exposed private request data")
+			}
+		}
+	})
+
 	t.Run("shared throttles capacity cleanup and deadlines", func(t *testing.T) {
 		a := newAccountAPI(t, db)
 		s := a.register(t, "alice")
@@ -432,7 +532,7 @@ func testAccountOutage(t *testing.T, db *sql.DB) {
 	if _, err := service.Register(context.Background(), "unavailable", testPassword); !errors.Is(err, accounts.ErrUnavailable) {
 		t.Fatal("outage allowed registration")
 	}
-	if _, err := service.Login(context.Background(), "0123456789", testPassword); !errors.Is(err, accounts.ErrUnavailable) {
+	if _, err := service.Login(context.Background(), "0123456789", testPassword, "127.0.0.1"); !errors.Is(err, accounts.ErrUnavailable) {
 		t.Fatal("outage allowed login")
 	}
 	if _, err := service.Profile(context.Background(), accounts.RandomValue()); !errors.Is(err, accounts.ErrUnavailable) {

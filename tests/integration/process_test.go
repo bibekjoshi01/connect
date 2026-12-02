@@ -161,7 +161,7 @@ func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 		t.Fatal("API shutdown exceeded deadline")
 	}
 	text := logs.String()
-	if !strings.Contains(text, "api stopped") || !strings.Contains(text, baseURL) || strings.Contains(text, os.Getenv("TEST_DATABASE_URL")) || strings.Contains(text, username) || strings.Contains(text, "127.0.0.1:") && strings.Contains(text, "TLS handshake") {
+	if !strings.Contains(text, `"event":"registration"`) || !strings.Contains(text, "api stopped") || !strings.Contains(text, baseURL) || strings.Contains(text, os.Getenv("TEST_DATABASE_URL")) || strings.Contains(text, username) || strings.Contains(text, "127.0.0.1:") && strings.Contains(text, "TLS handshake") {
 		t.Fatal("unexpected or sensitive lifecycle log")
 	}
 	// The process account is isolated test data, cleared by the account test suite.

@@ -27,7 +27,13 @@ manual acceptance.
 - Password change requires the current password and revokes all sessions. Code replacement requires the current password and replaces the entire code set. Ordinary password changes do not replace recovery codes.
 
 Passwords use NFC normalization and Argon2id; current validation and parameters
-live in [password.go](../src/accounts/password.go). Store only hashes of passwords,
+live in [password.go](../src/accounts/password.go). An embedded offline snapshot of
+SecLists' top-million corpus blocks 10,922 passwords within our 15–128-character
+range, with predictable ASCII repeats added locally. Passwords are never sent to
+an external checking service. Screening applies to new/changed/reset passwords;
+existing passwords can still log in. Provenance, hashes and license are beside the list.
+Refresh deliberately with `python3 scripts/update_password_blocklist.py --revision FULL_COMMIT_SHA`;
+commit the resulting list, metadata and license together. Store only hashes of passwords,
 session tokens and recovery codes. Return codes only when created/replaced; they
 cannot be displayed again. Without CIDN/password or an unused recovery code, there
 is no recovery fallback. Clients must save returned CIDN and codes securely.
@@ -37,6 +43,27 @@ concurrent login or reset from issuing authority based on stale credentials.
 Keep strict JSON validation, generic login errors, bounded requests/KDF work,
 rate limits and timeouts. Never log credentials or disable TLS verification.
 Operational endpoints should remain behind private access controls.
+
+## Login throttling and security events
+
+Login permits ten attempts per minute for each direct source-IP/CIDN pair, shared
+across replicas. Failures from a different source no longer lock the whole CIDN.
+The existing per-process source limits and eight-operation KDF cap remain.
+Forwarded IP headers are ignored. A shared public IP still shares limits; this
+policy does not provide a global per-account limit against distributed guessing.
+Deploy behind trusted edge abuse protection when needed; do not blindly trust
+forwarded headers to distinguish users behind a proxy.
+
+Structured `auth event` logs report only fixed event/outcome names. The
+`connect_auth_events_total{event="login",outcome="unauthorized"}` counter and other
+fixed event/outcome pairs cover login, recovery, password/code changes, logout,
+session validation/revocation and cleanup failures. Revocation counts operations,
+not devices. Every event is counted. Failures log once per event/outcome per minute, plus
+one `auth failure burst` warning at ten failures; the next window reports the
+suppressed count. Successful profile reads are counted without
+logging each one. No identifiers, IPs, credentials or request data enter events.
+Use `/metrics` to monitor failure/rate-limit bursts; keep operational access private.
+The server exports signals; it does not provision an external alerting service.
 
 ## HTTP and HTTPS
 

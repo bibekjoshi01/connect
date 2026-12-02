@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"regexp"
 	"strings"
 	"time"
@@ -77,11 +78,20 @@ type Enrollment struct {
 	Codes           [][]byte
 }
 type Service struct {
-	repo Repository
-	kdf  chan struct{}
+	repo     Repository
+	kdf      chan struct{}
+	observer Observer
 }
 
-func New(repo Repository) *Service { return &Service{repo: repo, kdf: make(chan struct{}, 8)} }
+type Option func(*Service)
+
+func New(repo Repository, options ...Option) *Service {
+	s := &Service{repo: repo, kdf: make(chan struct{}, 8)}
+	for _, option := range options {
+		option(s)
+	}
+	return s
+}
 func (s *Service) acquire(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ErrUnavailable
@@ -198,11 +208,17 @@ func (s *Service) Register(ctx context.Context, rawUsername, password string) (S
 // ErrIdentifierCollision is an internal storage signal, never a public error.
 var ErrIdentifierCollision = errors.New("identifier_collision")
 
-func (s *Service) Login(ctx context.Context, cidn, password string) (Session, error) {
+func (s *Service) Login(ctx context.Context, cidn, password, peer string) (Session, error) {
 	if !ValidCIDN(cidn) {
 		return Session{}, ErrUnauthorized
 	}
-	if err := s.repo.Admit(ctx, bucket("login", cidn), 10); err != nil {
+	ip := net.ParseIP(peer)
+	if ip == nil {
+		return Session{}, ErrInvalid
+	}
+	// A remote attacker must not exhaust a CIDN-wide quota for other sources.
+	// Canonical peer IP + CIDN is shared across replicas, never a forwarded header.
+	if err := s.repo.Admit(ctx, bucket("login-peer", ip.String()+":"+cidn), 10); err != nil {
 		return Session{}, err
 	}
 	if err := s.acquire(ctx); err != nil {
@@ -338,8 +354,11 @@ func (s *Service) RunCleanup(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		sweep, cancel := context.WithTimeout(ctx, OperationTimeout)
-		_ = s.repo.Cleanup(sweep)
+		err := s.repo.Cleanup(sweep)
 		cancel()
+		if err != nil && ctx.Err() == nil {
+			s.observe(EventCleanup, OutcomeUnavailable)
+		}
 		select {
 		case <-ctx.Done():
 			return

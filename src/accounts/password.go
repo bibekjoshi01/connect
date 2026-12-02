@@ -20,8 +20,15 @@ var commonPasswords string
 var blockedPasswords = func() map[string]bool {
 	result := map[string]bool{}
 	for _, line := range strings.Split(commonPasswords, "\n") {
-		if line != "" && !strings.HasPrefix(line, "#") {
-			result[line] = true
+		if line != "" {
+			result[strings.ToLower(norm.NFC.String(line))] = true
+		}
+	}
+	// Expected, trivially guessable ASCII repeats supplement the upstream corpus.
+	// These are explicit blocklist values, not required character combinations.
+	for character := ' '; character <= '~'; character++ {
+		for length := 15; length <= 128; length++ {
+			result[strings.Repeat(strings.ToLower(string(character)), length)] = true
 		}
 	}
 	return result
