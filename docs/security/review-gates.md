@@ -23,7 +23,10 @@ this backend increment, including immediate code-authorized password reset and
 atomic session/code revocation. The former WebAuthn and provisional delayed
 recovery policies are superseded for these account flows. This does not approve
 any media key establishment, E2EE identity binding or broader transfer mechanism.
-Manual and Android session-storage acceptance remain pending.
+The reviewer also explicitly directed always-enabled auth. Account routes are
+unconditional; the old toggle cannot disable them. Startup requires valid TLS
+files and never falls back to operational-only HTTP. Manual and Android
+session-storage acceptance remain pending.
 
 ## Peer key establishment proposal
 

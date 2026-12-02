@@ -24,7 +24,7 @@ type Config struct {
 func Load(getenv func(string) string) (Config, error) {
 	addr := getenv("API_LISTEN_ADDR")
 	if addr == "" {
-		addr = "127.0.0.1:8080"
+		addr = "127.0.0.1:8443"
 	}
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {

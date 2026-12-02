@@ -1,5 +1,11 @@
 # ADR 0002 — Stage 1 backend foundation
 
+> Runtime configuration update, 2026-12-02: `make backend-run` now loads the same
+> explicit `DATABASE_URL` in development and production. Deriving an application
+> URL from Compose variables is retired; only isolated integration fixtures build
+> their own temporary URL. The prior foundation decisions below remain historical.
+
+
 Status: implemented within the reviewer's authorization to begin the next stage.
 No account/authentication or cryptographic protocol decisions are included.
 

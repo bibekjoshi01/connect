@@ -15,10 +15,23 @@ WebAuthn authentication and delayed recovery policies for these flows only.
 Manual acceptance remains pending. No mobile integration, 2FA, media identity,
 calling, deployment, administrator bypass or paid infrastructure is included.
 
+The reviewer subsequently directed: “auth should be always enabled, make it
+always app will go through auth, no extra headche needed”. This authorizes
+removing the auth feature flag and the operational-only HTTP startup mode.
+Every running API registers account routes and requires HTTPS; missing/invalid
+TLS configuration prevents startup. Old auth-toggle values have no effect.
+Protected account operations still require a live session; signup, login and
+code-authorized recovery remain accessible without an existing session.
+
+The reviewer also requested one run command and the same environment settings
+for local and production. `make backend-run` now loads an explicit `DATABASE_URL`
+from root `.env` or process environment, without deriving it from Compose settings.
+Production database TLS validation and mandatory API HTTPS remain unchanged.
+
 ## Contract
 
 `contracts/rest/accounts-v2.openapi.yaml` is authoritative. All account routes
-require verified HTTPS and `AUTH_ENABLED=true`. The old `/v1` account routes are
+are always registered and require verified HTTPS. The old `/v1` account routes are
 retired; operational health/readiness/metrics routes are unchanged.
 
 - Register with username/password; return profile, first session and ten codes.
@@ -184,6 +197,31 @@ schema-only version 1 by readiness. The full auth HTTPS suite also passed.
 Only the disposable test database was created/removed; existing development
 databases and their migration history were not changed. No dependency or
 credential behavior changed, so the earlier vulnerability scan was not repeated.
+
+### Always-enabled auth validation — 2026-12-02
+
+`make backend-check`, `make backend-integration` and `make backend-security`
+passed after removing the toggle and HTTP fallback. Startup tests reject missing,
+incomplete and unreadable TLS configuration, including with an old false toggle.
+Real executable tests verify signup and protected-profile session enforcement
+both without any auth flag and with `AUTH_ENABLED=false`. The API defaults to
+HTTPS on loopback port 8443. Documentation links, template keys and diff checks
+passed. The scanner again found no reachable/imported-package vulnerabilities
+and one unrelated required-module advisory. Mobile integration remains pending;
+no existing development configuration, database, certificate or trust store was
+modified by this change.
+
+### Unified environment validation — 2026-12-02
+
+`make backend-check` passed, including five Python launcher regression tests and
+the existing race-enabled Go tests/builds. The launcher uses the same command
+and explicit URL in development/production without requiring Compose variables;
+process environment takes precedence, and missing/malformed settings fail without
+printing secrets. `make backend-integration` and isolated `make infra-config`
+passed. The rewritten ignored `.env` preserves existing credentials, has mode
+0600, and matches the concise example's keys. TLS paths that were absent remain
+empty and must be supplied before API startup. Production database TLS policy
+is unchanged; a development plaintext URL is not production configuration.
 
 References: [NIST passwords](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/),
 [NIST recovery](https://pages.nist.gov/800-63-4/sp800-63b.html),

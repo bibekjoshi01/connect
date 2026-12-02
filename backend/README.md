@@ -39,32 +39,41 @@ TEST_RUN='TestPostgresFoundation/account_backend/code_only_recovery_and_replay' 
 
 Executables are written to `../.build/backend/`.
 
-## Local database and API
+## Run the API
 
-From the repository root:
+Configure the root `.env` from [.env.example](../.env.example), then run the same
+command in development or production:
+
+```bash
+make backend-run
+```
+
+Both use the same loader and explicit `DATABASE_URL`, TLS paths, pool settings
+and deadlines. Process environment overrides `.env`. The API does not derive or
+change the database URL based on `APP_ENV`, listener or Compose variables.
+`APP_ENV` selects the environment and `API_LISTEN_ADDR` selects the listener;
+credentials and certificates must be valid for the database/host you use.
+Production and remote databases require verified TLS; existing security checks
+are unchanged. Authentication is always enabled, with no toggle or HTTP fallback.
+
+Required: `DATABASE_URL`, `API_TLS_CERT_FILE`, `API_TLS_KEY_FILE`. The default
+listener is `https://127.0.0.1:8443`. Certificate paths must be absolute and clients
+must trust the certificate's CA and matching host/IP. Migrations only need the
+database settings. The Go executable itself reads process environment; the Make
+launcher loads `.env` for you. No separate `backend/.env` or mobile `.env` is used.
+
+For the optional local Compose database, one-time setup is:
 
 ```bash
 make env infra-up
 make backend-migrate
-make backend-run
 ```
 
-The helper reads the ignored root `.env` privately. Direct executable startup
-reads process environment only and requires `DATABASE_URL`. Default startup
-serves operational endpoints at `http://127.0.0.1:8080`; auth routes are opt-in.
-To enable accounts, supply these environment variables or ignored local entries:
-
-- `AUTH_ENABLED=true` (default false).
-- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: local server certificate/key paths.
-- `API_LISTEN_ADDR`: an appropriate loopback HTTPS port, for example `127.0.0.1:8443`.
-
-The certificate must match the hostname/IP used by the client and chain to a
-trusted CA; a local test CA may be trusted explicitly. Never disable certificate
-verification. No RP domain or Android signing association is needed for passwords.
-Legacy `AUTH_RP_ID`, `AUTH_RP_ORIGINS` or `AUTH_ANDROID_ORIGINS` settings cause an
-explicit configuration error; remove them from your own local environment.
-Private keys, credentials, request captures and production settings must stay
-out of Git. No hosting, certificates, domains or deployment are provisioned.
+`make env` generates private local passwords and preserves an existing `.env`.
+Compose reads `POSTGRES_*`; the API reads `DATABASE_URL`. Keep their credentials
+consistent when using that database. Redis/TURN are optional and unused by auth.
+Mobile/native code does not consume these settings. Configure certificates once
+before API startup; they are not generated here. No services are deployed.
 
 The only migration is `migrations/00001_auth_accounts.sql`: a fresh-database
 baseline that creates the `connect` schema, accounts, sessions, recovery codes,

@@ -1,5 +1,10 @@
 # Stage 1 — backend foundation
 
+> Historical Stage 1 behavior and validation. The current API always includes
+> authentication and requires HTTPS/TLS configuration at startup, defaulting to
+> port 8443. See the [backend README](../../backend/README.md) for current commands.
+
+
 Scope authorized: backend configuration, PostgreSQL pooling, explicit migrations,
 readiness, operational metrics and tests. Account/authentication/calling remain
 out of scope. No hosting, remote repository or paid infrastructure is provisioned.

@@ -16,7 +16,9 @@ it does not authorize other transfer, directory, calling or media security work.
 The shared contract is `contracts/rest/accounts-v2.openapi.yaml`. At the reviewer's
 request, migrations are consolidated into the single fresh-database baseline
 `00001_auth_accounts.sql` (version 1). Existing migration histories require a
-separate transition; no existing database is automatically reset. Android session
+separate transition; no existing database is automatically reset. The reviewer
+also directed always-enabled auth: account routes are unconditional, the old
+toggle has no effect, and the API requires HTTPS/TLS files at startup. Android session
 persistence/UI integration is not implemented and requires backend review first.
 
 On 2026-11-19 the reviewer authorized a minimal Flutter UI/UX preview ahead of

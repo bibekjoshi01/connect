@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local Go commands with private environment loading; never print DSNs."""
+"""Go commands with shared environment loading; never print credentials."""
 
 import os
 import secrets
@@ -12,23 +12,23 @@ BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent
 
 
-def local_environment():
+def load_environment():
+    env = dict(os.environ)
     path = ROOT / ".env"
-    if not path.is_file():
-        raise SystemExit("Run make env before local backend commands.")
-    values = {}
-    for line in path.read_text().splitlines():
-        if line.strip() and not line.lstrip().startswith("#"):
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
             key, separator, value = line.partition("=")
             if not separator:
-                raise SystemExit("Local .env must contain simple KEY=value entries.")
-            values[key.strip()] = value.strip()
-    env = dict(os.environ)
-    for key, value in values.items():
-        if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL") or key.startswith(("DB_", "AUTH_", "API_TLS_")):
-            env.setdefault(key, value)
+                raise SystemExit(".env must contain simple KEY=value entries.")
+            key = key.strip()
+            if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL") or key.startswith(("DB_", "API_TLS_")):
+                env.setdefault(key, value.strip())
+    if not env.get("DATABASE_URL"):
+        raise SystemExit("Set DATABASE_URL in .env or the process environment.")
     env.setdefault("APP_ENV", "development")
-    return env, values
+    return env
 
 
 def database_url(values, port, database):
@@ -74,9 +74,7 @@ def main():
             # Only the dedicated test stack is removed, never connect-dev data.
             subprocess.run(compose + ["down", "--volumes"], check=True, cwd=ROOT, env=env)
         raise SystemExit(result.returncode)
-    env, values = local_environment()
-    port = local_port(env.get("POSTGRES_PORT", values.get("POSTGRES_PORT", "55432")), "POSTGRES_PORT")
-    env.setdefault("DATABASE_URL", database_url(values, port, values["POSTGRES_DB"]))
+    env = load_environment()
     args = ["go", "run", "./cmd/api"] if action == "run" else ["go", "run", "./cmd/migrate", sys.argv[2]]
     os.chdir(BACKEND)
     os.execvpe("go", args, env)

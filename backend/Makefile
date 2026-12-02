@@ -19,6 +19,7 @@ build:
 	$(GO) build -trimpath -o "$(BUILD_DIR)/connect-migrate" ./cmd/migrate
 
 test:
+	python3 -m unittest discover -s scripts -p 'test_*.py'
 	$(GO) test -race -count=1 ./...
 
 lint:

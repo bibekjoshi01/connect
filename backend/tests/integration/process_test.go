@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"math/big"
@@ -27,6 +28,15 @@ import (
 // Starts the built executable, not only its HTTP handler. The trusted certificate
 // and TLS key are temporary local test data; verification is never disabled.
 func testAccountProcess(t *testing.T) {
+	for _, legacyFlag := range []bool{false, true} {
+		name := "without auth flag"
+		if legacyFlag {
+			name = "old false flag cannot disable auth"
+		}
+		t.Run(name, func(t *testing.T) { testAccountProcessCase(t, legacyFlag) })
+	}
+}
+func testAccountProcessCase(t *testing.T, legacyFlag bool) {
 	t.Helper()
 	certFile, keyFile, pool := localCertificate(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -45,7 +55,10 @@ func testAccountProcess(t *testing.T) {
 	}
 	cmd := exec.Command(binary)
 	cmd.Env = []string{"APP_ENV=test", "DATABASE_URL=" + os.Getenv("TEST_DATABASE_URL"), "API_LISTEN_ADDR=" + addr,
-		"AUTH_ENABLED=true", "API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
+		"API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
+	if legacyFlag {
+		cmd.Env = append(cmd.Env, "AUTH_ENABLED=false")
+	}
 	var logs bytes.Buffer
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
@@ -87,14 +100,28 @@ func testAccountProcess(t *testing.T) {
 	if !ready {
 		t.Fatal("TLS API did not become ready")
 	}
-	response, err := client.Post("https://"+addr+"/v2/accounts", "application/json", strings.NewReader(`{"username":"process_test","password":"a process integration test phrase"}`))
+	response, err := client.Get("https://" + addr + "/v2/me")
 	if err != nil {
-		t.Fatal("verified TLS registration options failed")
+		t.Fatal("verified TLS protected-profile request failed")
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatal("protected account route did not require a session")
+	}
+	username := "process_test"
+	if legacyFlag {
+		username += "_legacyflag"
+	}
+	payload, _ := json.Marshal(map[string]string{"username": username, "password": "a process integration test phrase"})
+	response, err = client.Post("https://"+addr+"/v2/accounts", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal("verified TLS registration failed")
 	}
 	body, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()
 	if err != nil || response.StatusCode != 201 || !bytes.Contains(body, []byte(`"recovery_codes"`)) {
-		t.Fatal("account routes were not enabled in built API")
+		t.Fatal("account routes were not always available in built API")
 	}
 	if cmd.Process.Signal(syscall.SIGTERM) != nil {
 		t.Fatal("signal API")

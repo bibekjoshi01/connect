@@ -35,12 +35,14 @@ Run these commands from the repository root.
 ```bash
 make env infra-up
 make backend-migrate
+# Configure DATABASE_URL and TLS paths in .env once before starting the API.
 make backend-run
 ```
 
-The local API runs at `http://127.0.0.1:8080`. Check `/healthz` and `/readyz`.
-Account APIs require additional HTTPS configuration; see the
-[backend README](backend/README.md).
+The local API runs at `https://127.0.0.1:8443` with authentication always enabled.
+Use the same `make backend-run` command and `.env` keys in development and
+production. Database URL and TLS paths are required before startup; see the
+[backend README](backend/README.md). Check `/healthz` and `/readyz` using trusted HTTPS.
 
 **Run the Android app** in another terminal with a device or emulator connected:
 
@@ -55,7 +57,11 @@ To build a debug APK, use `make mobile-apk`. The APK is written to
 `mobile-app/build/app/outputs/flutter-apk/app-debug.apk`.
 
 Stop the backend with `Ctrl+C`, then run `make infra-down` to stop local services.
-The generated `.env` contains local credentials and must stay out of Git.
+The generated root `.env` contains local credentials and must stay out of Git.
+[.env.example](.env.example) separates backend and infrastructure settings.
+No separate backend/mobile `.env` is currently loaded; the mobile preview needs
+no environment configuration. `make env` preserves existing files, so apply
+new template settings to an existing `.env` manually.
 
 ## Checks
 

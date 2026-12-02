@@ -7,7 +7,7 @@ func TestLoad(t *testing.T) {
 		name, value, want string
 		invalid           bool
 	}{
-		{name: "default", want: "127.0.0.1:8080"},
+		{name: "default", want: "127.0.0.1:8443"},
 		{name: "ipv6", value: "[::1]:8081", want: "[::1]:8081"},
 		{name: "missing port", value: "localhost", invalid: true},
 		{name: "zero port", value: "127.0.0.1:0", invalid: true},

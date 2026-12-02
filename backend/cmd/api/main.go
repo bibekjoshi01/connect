@@ -33,22 +33,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	authConfig, err := config.LoadAuth(os.Getenv)
-	if err != nil {
-		return err
-	}
 	certFile, keyFile := os.Getenv("API_TLS_CERT_FILE"), os.Getenv("API_TLS_KEY_FILE")
-	var tlsConfig *tls.Config
-	if certFile != "" || keyFile != "" {
-		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-		if err != nil {
-			return errors.New("API TLS certificate/key could not be loaded")
-		}
-		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	if certFile == "" || keyFile == "" {
+		return errors.New("API_TLS_CERT_FILE and API_TLS_KEY_FILE are required")
 	}
-	if authConfig.Enabled && tlsConfig == nil {
-		return errors.New("account routes require API_TLS_CERT_FILE and API_TLS_KEY_FILE")
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return errors.New("API TLS certificate/key could not be loaded")
 	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	db, err := database.Open(cfg)
@@ -62,17 +55,12 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	var registerRoutes func(*http.ServeMux)
-	var accountService *accounts.Service
-	if authConfig.Enabled {
-		accountService = accounts.New(accountspg.New(db))
-		registerRoutes = accountService.RegisterRoutes
-	}
+	accountService := accounts.New(accountspg.New(db))
 	srv := httpserver.New(cfg.ListenAddr, httpserver.Options{
 		Ready:          func(ctx context.Context) error { return database.Ready(ctx, db, migrations.LatestVersion) },
 		ReadyTimeout:   cfg.DBReadyTimeout,
 		DatabaseStats:  db.Stats,
-		RegisterRoutes: registerRoutes,
+		RegisterRoutes: accountService.RegisterRoutes,
 	})
 	// net/http TLS errors include peer addresses and may carry untrusted text.
 	// Emit only a static transport event, without forwarding the raw message.
@@ -82,18 +70,10 @@ func run(logger *slog.Logger) error {
 	cleanupCtx, cleanupCancel := context.WithCancel(ctx)
 	defer cleanupCancel()
 	cleanupDone := make(chan struct{})
-	if accountService != nil {
-		go func() { defer close(cleanupDone); accountService.RunCleanup(cleanupCtx) }()
-	} else {
-		close(cleanupDone)
-	}
+	go func() { defer close(cleanupDone); accountService.RunCleanup(cleanupCtx) }()
 	defer func() { cleanupCancel(); <-cleanupDone }()
 	go func() {
-		if tlsConfig != nil {
-			done <- srv.ListenAndServeTLS("", "")
-		} else {
-			done <- srv.ListenAndServe()
-		}
+		done <- srv.ListenAndServeTLS("", "")
 	}()
 	logger.Info("api starting", "address", cfg.ListenAddr)
 	select {

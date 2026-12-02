@@ -22,6 +22,13 @@ The debug APK is `build/app/outputs/flutter-apk/app-debug.apk`. Future Google Pl
 distribution needs a signed release app bundle and a separate approved release
 pipeline. See [deployment boundaries](../docs/architecture/deployment.md).
 
+## Local configuration
+
+This preview does not read `.env` files or call the backend. No mobile-specific
+`.env` or API base URL is required yet. The repository-root `.env.example` is for
+the backend and local services; database passwords and server private keys do not
+belong in the app. Client configuration will be added with backend integration.
+
 ## UI preview
 
 The preview now follows the classic iPhone Phone layout: large bold titles,

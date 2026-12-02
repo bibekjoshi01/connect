@@ -20,6 +20,12 @@ make check
 make down
 ```
 
+The root [.env.example](../.env.example) separates backend settings from
+PostgreSQL and optional-service credentials. There is no `infrastructure/.env`;
+Compose is explicitly given the shared root file. It reads `POSTGRES_*`; the API
+reads an explicit `DATABASE_URL` from the same file in every environment. Keep
+these credentials consistent when using the local Compose database.
+
 `make env` creates the ignored root `.env` only if missing and renders a local
 TURN fixture under `../.build/coturn/`. It preserves existing local configuration.
 `make down` stops this development stack while preserving its database volume.

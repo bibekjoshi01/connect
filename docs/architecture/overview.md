@@ -53,8 +53,9 @@ account database, or backend dependency. The bridge and packaging are deferred.
 `backend/cmd/api` composes configuration and HTTP transport. The accounts
 module owns its repository interface; its PostgreSQL adapter implements it.
 Password authentication uses pinned Argon2id, without a media-engine dependency.
-Account routes require explicit enablement and HTTPS; session expiry/revocation
-are checked in PostgreSQL on every request. Account locks and a unique session
+Account routes are always registered and require HTTPS; the API cannot start
+without a valid TLS certificate/key pair. Session expiry/revocation are checked
+in PostgreSQL on every authenticated request. Account locks and a unique session
 index enforce atomic replacement of the previous session on successful login.
 Future domain modules follow the same storage ownership boundary.
 REST and authenticated WebSockets form the control plane. Direct UDP/TURN carries

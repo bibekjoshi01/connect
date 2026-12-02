@@ -28,7 +28,7 @@ instead. The integration target uses its own disposable database; do not point
 it at development or unrelated databases. Local HTTP tests need permission to
 bind loopback ports. A blocked tool or skipped suite is not a passing check.
 
-## Existing backend — Stage 1
+## Backend startup and dependency checks
 
 Start the project's development database, apply migrations, and run the API:
 
@@ -37,35 +37,41 @@ make env
 make infra-up
 make api-migrate
 make api-migrate ARGS=status
+# Set API_TLS_CERT_FILE and API_TLS_KEY_FILE in .env before starting the API.
 make api-run
 ```
 
 `make env` preserves an existing `.env`. Never paste that file, connection URLs,
 or credentials into review evidence. `api-run` occupies this terminal.
 
-In a second terminal:
+In a second terminal, set `CONNECT_CA_FILE` to the absolute path of the CA
+certificate trusted for this local server. If the system already trusts the CA,
+you may omit `--cacert` instead. Never disable certificate verification.
 
 ```bash
-curl --max-time 5 -i http://127.0.0.1:8080/healthz
-curl --max-time 5 -i http://127.0.0.1:8080/readyz
-curl --max-time 5 -i http://127.0.0.1:8080/metrics
-curl --max-time 5 -i http://127.0.0.1:8080/v2/me
+export CONNECT_CA_FILE=/absolute/path/to/local-ca.pem
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/healthz
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/metrics
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/v2/me
 ```
 
 - [ ] Liveness returns HTTP 200 and `{"status":"ok"}`.
 - [ ] Readiness returns HTTP 200 and `{"status":"ready"}` after migration.
 - [ ] Metrics returns fixed `connect_*` counters and database pool gauges,
   without request bodies, credentials or user identifiers.
-- [ ] `/v2/me` returns 404 with authentication disabled. With `AUTH_ENABLED=true`
-  the server requires HTTPS, and this route requires a session.
+- [ ] `/v2/me` is always registered and returns 401 without a session. Signup,
+  login and recovery remain reachable without an existing session.
+- [ ] A missing/invalid TLS certificate or key prevents API startup. Setting an
+  old `AUTH_ENABLED=false` cannot disable account routes or permit HTTP startup.
 - [ ] Applying migrations again succeeds; status remains version 1.
 
 For the database outage test, stop only this project's development PostgreSQL:
 
 ```bash
 docker compose --env-file .env -f infrastructure/compose/compose.yaml stop postgres
-curl --max-time 5 -i http://127.0.0.1:8080/healthz
-curl --max-time 5 -i http://127.0.0.1:8080/readyz
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/healthz
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 ```
 
 - [ ] Liveness stays 200; readiness returns 503 with the generic unavailable
@@ -75,7 +81,7 @@ Restore the database even if an outage assertion fails:
 
 ```bash
 make infra-up
-curl --max-time 5 -i http://127.0.0.1:8080/readyz
+curl --cacert "$CONNECT_CA_FILE" --max-time 5 -i https://127.0.0.1:8443/readyz
 ```
 
 - [ ] Readiness returns to 200 without restarting the API.
@@ -120,7 +126,7 @@ flutter run
 ## Backend acceptance — password/CIDN v2; manual review pending
 
 Use a disposable local database and the [v2 contract](../../contracts/rest/accounts-v2.openapi.yaml).
-Configure trusted HTTPS and `AUTH_ENABLED=true` as described in the backend README.
+Configure trusted HTTPS as described in the backend README; auth is always enabled.
 Import the contract into an API client, keeping credentials in private local secret
 variables. Never disable certificate verification or capture credentials in reports.
 

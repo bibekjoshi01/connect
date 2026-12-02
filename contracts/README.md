@@ -12,8 +12,8 @@ operational endpoints on private ingress; no public operational access is approv
 
 Current account APIs are specified in `rest/accounts-v2.openapi.yaml`: password
 registration, CIDN/password login, profile/rename, logout, password change,
-recovery-code replacement and code-only recovery. Routes require verified HTTPS
-and `AUTH_ENABLED=true`; opaque sessions expire absolutely after seven days.
+recovery-code replacement and code-only recovery. Account routes are always present and require verified HTTPS; opaque sessions
+expire absolutely after seven days.
 Successful login revokes the previous session atomically. Recovery resets the
 password and returns CIDN/new codes, revokes all sessions and requires normal login.
 The v1 WebAuthn contract remains a historical record; its account routes are
