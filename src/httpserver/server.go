@@ -10,6 +10,7 @@ import (
 )
 
 type Options struct {
+	Environment    string
 	Ready          func(context.Context) error
 	ReadyTimeout   time.Duration
 	DatabaseStats  func() sql.DBStats
@@ -57,6 +58,9 @@ func New(addr string, options Options) *http.Server {
 	})
 	if options.RegisterRoutes != nil {
 		options.RegisterRoutes(mux)
+	}
+	if options.Environment == "development" {
+		registerDocs(mux)
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

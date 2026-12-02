@@ -63,8 +63,8 @@ func TestHTTPSAndBearerBoundaries(t *testing.T) {
 		tls        bool
 		want       int
 	}{
-		{"/v2/me", "", false, 400}, {"/v2/me", "", true, 401}, {"/v2/me", "Bearer invalid", true, 401},
-		{"/v2/me?token=never-accepted", "", true, 400},
+		{"/v1/me", "", false, 400}, {"/v1/me", "", true, 401}, {"/v1/me", "Bearer invalid", true, 401},
+		{"/v1/me?token=never-accepted", "", true, 400},
 	} {
 		r := httptest.NewRequest("GET", tc.path, nil)
 		if tc.tls {
@@ -92,7 +92,7 @@ func TestDevelopmentHTTPRequiresLoopbackAndStillAuthenticates(t *testing.T) {
 		{"invalid peer", "invalid", 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest("GET", "http://127.0.0.1:8080/v2/me", nil)
+			r := httptest.NewRequest("GET", "http://127.0.0.1:8080/v1/me", nil)
 			r.RemoteAddr = tc.peer
 			r.Header.Set("X-Forwarded-For", "127.0.0.1")
 			r.Header.Set("X-Forwarded-Proto", "https")
@@ -105,6 +105,26 @@ func TestDevelopmentHTTPRequiresLoopbackAndStillAuthenticates(t *testing.T) {
 				t.Fatal("loopback HTTP must still require authentication")
 			}
 		})
+	}
+}
+
+func TestFirstAccountAPIVersion(t *testing.T) {
+	mux := http.NewServeMux()
+	New(nil).RegisterDevelopmentRoutes(mux)
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/v1/me", http.StatusUnauthorized},
+		{"/v2/me", http.StatusNotFound},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s status = %d, want %d", tc.path, w.Code, tc.want)
+		}
 	}
 }
 
@@ -172,7 +192,7 @@ func TestForwardedSourceIsNotTrusted(t *testing.T) {
 			t.Fatal("unexpected limiter admission")
 		}
 	}
-	r := httptest.NewRequest("POST", "https://connect.test/v2/accounts", strings.NewReader(`{"username":"alice"}`))
+	r := httptest.NewRequest("POST", "https://connect.test/v1/accounts", strings.NewReader(`{"username":"alice"}`))
 	r.RemoteAddr = "127.0.0.1:1234"
 	r.Header.Set("X-Forwarded-For", "192.0.2.1")
 	r.Header.Set("Content-Type", "application/json")

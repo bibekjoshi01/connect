@@ -39,6 +39,10 @@ In development, open `http://127.0.0.1:8080/healthz` (adjust for your configured
 address). Production serves HTTPS. Startup logs include the full URL.
 Authentication stays enabled in both environments. Stop with Ctrl+C.
 
+In development, open [Swagger UI](http://127.0.0.1:8080/docs) to explore and try
+the account and operational APIs. Adjust the port to match `.env`. `/docs` and
+its specs/assets return `404` outside `APP_ENV=development`.
+
 ## Commands
 
 ```bash
@@ -66,5 +70,5 @@ Read [development notes](docs/development.md) for auth rules, migrations and tes
 
 Current API contracts:
 
-- [Accounts v2](contracts/rest/accounts-v2.openapi.yaml)
+- [Accounts v1](contracts/rest/accounts-v1.openapi.yaml)
 - [Health, readiness and metrics](contracts/rest/health-v1.openapi.yaml)

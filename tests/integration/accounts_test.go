@@ -35,7 +35,7 @@ type accountAPI struct {
 func resetAccounts(t *testing.T, db *sql.DB) {
 	t.Helper()
 	if _, err := db.Exec(`TRUNCATE connect.sessions,connect.recovery_codes,connect.auth_limits,connect.accounts CASCADE`); err != nil {
-		t.Fatal("reset isolated v2 test data", err)
+		t.Fatal("reset isolated account test data", err)
 	}
 }
 func newAccountAPI(t *testing.T, db *sql.DB) *accountAPI {
@@ -66,7 +66,7 @@ func (a *accountAPI) call(t *testing.T, method, path string, body any, token str
 	if response.StatusCode != want {
 		t.Fatalf("%s %s status=%d want=%d", method, path, response.StatusCode, want)
 	}
-	if strings.HasPrefix(path, "/v2/") && response.Header.Get("Cache-Control") != "no-store" {
+	if strings.HasPrefix(path, "/v1/") && response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal("missing cache policy")
 	}
 	raw, err = io.ReadAll(response.Body)
@@ -81,13 +81,13 @@ func (a *accountAPI) call(t *testing.T, method, path string, body any, token str
 func (a *accountAPI) register(t *testing.T, username string) accounts.Session {
 	t.Helper()
 	var result accounts.Session
-	a.call(t, "POST", "/v2/accounts", map[string]string{"username": username, "password": testPassword}, "", 201, &result)
+	a.call(t, "POST", "/v1/accounts", map[string]string{"username": username, "password": testPassword}, "", 201, &result)
 	return result
 }
 func (a *accountAPI) login(t *testing.T, cidn, password string) accounts.Session {
 	t.Helper()
 	var result accounts.Session
-	a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": cidn, "password": password}, "", 200, &result)
+	a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": cidn, "password": password}, "", 200, &result)
 	return result
 }
 func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -129,7 +129,7 @@ func testAccounts(t *testing.T, db *sql.DB) {
 		}
 		assertCodes(t, s.RecoveryCodes)
 		var profile accounts.Profile
-		raw := a.call(t, "GET", "/v2/me", nil, s.Token, 200, &profile)
+		raw := a.call(t, "GET", "/v1/me", nil, s.Token, 200, &profile)
 		if profile != s.Profile || bytes.Contains(raw, []byte("recovery")) || bytes.Contains(raw, []byte("password")) {
 			t.Fatal("profile exposed credentials")
 		}
@@ -144,7 +144,7 @@ func testAccounts(t *testing.T, db *sql.DB) {
 		if err := db.QueryRow(`SELECT extract(epoch FROM expires_at-issued_at)/3600 FROM connect.sessions`).Scan(&hours); err != nil || hours != 168 {
 			t.Fatal("session not exactly seven days")
 		}
-		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "ALICE_7", "password": testPassword}, "", 409, nil)
+		a.call(t, "POST", "/v1/accounts", map[string]string{"username": "ALICE_7", "password": testPassword}, "", 409, nil)
 		execSQL(t, db, `INSERT INTO connect.accounts(id,username,cidn,password_salt,password_hash) SELECT $1,'leading_zero','0000123456',password_salt,password_hash FROM connect.accounts LIMIT 1`, uuid.NewString())
 		leading := a.login(t, "0000123456", testPassword)
 		if leading.Profile.CIDN != "0000123456" {
@@ -176,76 +176,76 @@ func testAccounts(t *testing.T, db *sql.DB) {
 		a := newAccountAPI(t, db)
 		first := a.register(t, "alice")
 		other := a.register(t, "bob")
-		wrong := a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": first.Profile.CIDN, "password": "wrong"}, "", 401, nil)
-		unknown := a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": "9876543210", "password": "wrong"}, "", 401, nil)
+		wrong := a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": first.Profile.CIDN, "password": "wrong"}, "", 401, nil)
+		unknown := a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": "9876543210", "password": "wrong"}, "", 401, nil)
 		if !bytes.Equal(wrong, unknown) {
 			t.Fatal("login enumerates accounts")
 		}
-		a.call(t, "POST", "/v2/sessions", map[string]string{"username": "alice", "password": testPassword}, "", 400, nil)
-		a.call(t, "GET", "/v2/me", nil, first.Token, 200, nil)
+		a.call(t, "POST", "/v1/sessions", map[string]string{"username": "alice", "password": testPassword}, "", 400, nil)
+		a.call(t, "GET", "/v1/me", nil, first.Token, 200, nil)
 		second := a.login(t, first.Profile.CIDN, testPassword)
 		if second.Token == first.Token || len(second.RecoveryCodes) != 0 {
 			t.Fatal("login reused/disclosed secrets")
 		}
-		a.call(t, "GET", "/v2/me", nil, first.Token, 401, nil)
-		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
-		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "BOB"}, second.Token, 409, nil)
+		a.call(t, "GET", "/v1/me", nil, first.Token, 401, nil)
+		a.call(t, "GET", "/v1/me", nil, other.Token, 200, nil)
+		a.call(t, "PATCH", "/v1/me", map[string]string{"username": "BOB"}, second.Token, 409, nil)
 		var renamed accounts.Profile
-		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "Alice_New"}, second.Token, 200, &renamed)
+		a.call(t, "PATCH", "/v1/me", map[string]string{"username": "Alice_New"}, second.Token, 200, &renamed)
 		if renamed.Username != "alice_new" || renamed.CIDN != first.Profile.CIDN || renamed.AccountID != first.Profile.AccountID {
 			t.Fatal("rename changed identity")
 		}
-		a.call(t, "PATCH", "/v2/me", map[string]string{"cidn": "0123456789"}, second.Token, 400, nil)
+		a.call(t, "PATCH", "/v1/me", map[string]string{"cidn": "0123456789"}, second.Token, 400, nil)
 		before := second.ExpiresAt
-		a.call(t, "GET", "/v2/me", nil, second.Token, 200, nil)
+		a.call(t, "GET", "/v1/me", nil, second.Token, 200, nil)
 		digest, _ := accounts.Digest(second.Token)
 		var after time.Time
 		if err := db.QueryRow(`SELECT expires_at FROM connect.sessions WHERE digest=$1`, digest).Scan(&after); err != nil || !before.Equal(after) {
 			t.Fatal("profile extended session")
 		}
 		execSQL(t, db, `UPDATE connect.sessions SET issued_at=clock_timestamp()-interval '8 days',expires_at=clock_timestamp()-interval '1 day' WHERE digest=$1`, digest)
-		a.call(t, "GET", "/v2/me", nil, second.Token, 401, nil)
-		a.call(t, "PATCH", "/v2/me", map[string]string{"username": "expired"}, second.Token, 401, nil)
-		a.call(t, "DELETE", "/v2/sessions/current", nil, second.Token, 401, nil)
+		a.call(t, "GET", "/v1/me", nil, second.Token, 401, nil)
+		a.call(t, "PATCH", "/v1/me", map[string]string{"username": "expired"}, second.Token, 401, nil)
+		a.call(t, "DELETE", "/v1/sessions/current", nil, second.Token, 401, nil)
 		third := a.login(t, first.Profile.CIDN, testPassword)
-		a.call(t, "DELETE", "/v2/sessions/current", nil, third.Token, 204, nil)
-		a.call(t, "GET", "/v2/me", nil, third.Token, 401, nil)
-		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
+		a.call(t, "DELETE", "/v1/sessions/current", nil, third.Token, 204, nil)
+		a.call(t, "GET", "/v1/me", nil, third.Token, 401, nil)
+		a.call(t, "GET", "/v1/me", nil, other.Token, 200, nil)
 	})
 	t.Run("code only recovery and replay", func(t *testing.T) {
 		a := newAccountAPI(t, db)
 		s := a.register(t, "alice")
 		other := a.register(t, "bob")
-		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": "short"}, "", 400, nil)
-		a.call(t, "GET", "/v2/me", nil, s.Token, 200, nil)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": "short"}, "", 400, nil)
+		a.call(t, "GET", "/v1/me", nil, s.Token, 200, nil)
 		var recovered accounts.Recovery
-		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": strings.ToUpper(s.RecoveryCodes[0]), "new_password": changedPassword}, "", 200, &recovered)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": strings.ToUpper(s.RecoveryCodes[0]), "new_password": changedPassword}, "", 200, &recovered)
 		if recovered.CIDN != s.Profile.CIDN {
 			t.Fatal("CIDN not recovered")
 		}
 		assertCodes(t, recovered.RecoveryCodes)
-		a.call(t, "GET", "/v2/me", nil, s.Token, 401, nil)
-		a.call(t, "GET", "/v2/me", nil, other.Token, 200, nil)
+		a.call(t, "GET", "/v1/me", nil, s.Token, 401, nil)
+		a.call(t, "GET", "/v1/me", nil, other.Token, 200, nil)
 		for _, code := range s.RecoveryCodes[:2] {
-			a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": code, "new_password": testPassword}, "", 401, nil)
+			a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": code, "new_password": testPassword}, "", 401, nil)
 		}
-		a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
+		a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
 		active := a.login(t, recovered.CIDN, changedPassword)
 		if active.Profile != s.Profile {
 			t.Fatal("recovery changed identity")
 		}
 		// New replacement codes can authorize the next recovery without knowing CIDN.
-		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": recovered.RecoveryCodes[0], "new_password": testPassword}, "", 200, nil)
-		a.call(t, "GET", "/v2/me", nil, active.Token, 401, nil)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": recovered.RecoveryCodes[0], "new_password": testPassword}, "", 200, nil)
+		a.call(t, "GET", "/v1/me", nil, active.Token, 401, nil)
 	})
 	t.Run("password change and code replacement require current authority", func(t *testing.T) {
 		a := newAccountAPI(t, db)
 		s := a.register(t, "alice")
-		a.call(t, "POST", "/v2/me/password", map[string]string{"current_password": "wrong", "new_password": changedPassword}, s.Token, 401, nil)
-		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": "wrong"}, s.Token, 401, nil)
-		a.call(t, "POST", "/v2/me/password", map[string]string{"current_password": testPassword, "new_password": changedPassword}, s.Token, 204, nil)
-		a.call(t, "GET", "/v2/me", nil, s.Token, 401, nil)
-		a.call(t, "POST", "/v2/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
+		a.call(t, "POST", "/v1/me/password", map[string]string{"current_password": "wrong", "new_password": changedPassword}, s.Token, 401, nil)
+		a.call(t, "POST", "/v1/me/recovery-codes", map[string]string{"current_password": "wrong"}, s.Token, 401, nil)
+		a.call(t, "POST", "/v1/me/password", map[string]string{"current_password": testPassword, "new_password": changedPassword}, s.Token, 204, nil)
+		a.call(t, "GET", "/v1/me", nil, s.Token, 401, nil)
+		a.call(t, "POST", "/v1/sessions", map[string]string{"cidn": s.Profile.CIDN, "password": testPassword}, "", 401, nil)
 		active := a.login(t, s.Profile.CIDN, changedPassword)
 		if countSQL(t, db, `SELECT count(*) FROM connect.recovery_codes WHERE account_id=$1`, s.Profile.AccountID) != 10 {
 			t.Fatal("password change removed codes")
@@ -253,12 +253,12 @@ func testAccounts(t *testing.T, db *sql.DB) {
 		var result struct {
 			Codes []string `json:"recovery_codes"`
 		}
-		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": changedPassword}, active.Token, 200, &result)
+		a.call(t, "POST", "/v1/me/recovery-codes", map[string]string{"current_password": changedPassword}, active.Token, 200, &result)
 		assertCodes(t, result.Codes)
-		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": testPassword}, "", 401, nil)
-		a.call(t, "GET", "/v2/me", nil, active.Token, 200, nil)
-		a.call(t, "POST", "/v2/me/recovery-codes", map[string]string{"current_password": changedPassword}, s.Token, 401, nil)
-		a.call(t, "POST", "/v2/recovery", map[string]string{"recovery_code": result.Codes[0], "new_password": testPassword}, "", 200, nil)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": s.RecoveryCodes[0], "new_password": testPassword}, "", 401, nil)
+		a.call(t, "GET", "/v1/me", nil, active.Token, 200, nil)
+		a.call(t, "POST", "/v1/me/recovery-codes", map[string]string{"current_password": changedPassword}, s.Token, 401, nil)
+		a.call(t, "POST", "/v1/recovery", map[string]string{"recovery_code": result.Codes[0], "new_password": testPassword}, "", 200, nil)
 	})
 	t.Run("concurrent login and stale credential rejection", func(t *testing.T) {
 		a := newAccountAPI(t, db)
@@ -410,13 +410,13 @@ func testAccounts(t *testing.T, db *sql.DB) {
 			t.Fatal("database deadline not enforced")
 		}
 	})
-	t.Run("legacy routes retired and invalid requests", func(t *testing.T) {
+	t.Run("unknown routes and invalid requests", func(t *testing.T) {
 		a := newAccountAPI(t, db)
-		a.call(t, "POST", "/v1/accounts/registration/options", map[string]string{"username": "alice"}, "", 404, nil)
-		a.call(t, "PUT", "/v2/me", nil, "", 405, nil)
-		a.call(t, "POST", "/v2/sessions?token=ignored", map[string]string{}, "", 400, nil)
-		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "alice", "password": "passwordpassword"}, "", 400, nil)
-		a.call(t, "POST", "/v2/accounts", map[string]string{"username": "alice", "password": "short"}, "", 400, nil)
+		a.call(t, "POST", "/v1/unknown", map[string]string{"username": "alice"}, "", 404, nil)
+		a.call(t, "PUT", "/v1/me", nil, "", 405, nil)
+		a.call(t, "POST", "/v1/sessions?token=ignored", map[string]string{}, "", 400, nil)
+		a.call(t, "POST", "/v1/accounts", map[string]string{"username": "alice", "password": "passwordpassword"}, "", 400, nil)
+		a.call(t, "POST", "/v1/accounts", map[string]string{"username": "alice", "password": "short"}, "", 400, nil)
 	})
 }
 func mustDigest(t *testing.T, token string) []byte {

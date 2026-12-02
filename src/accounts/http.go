@@ -68,13 +68,13 @@ type httpAPI struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	mux.Handle("/v2/", &httpAPI{service: s})
+	mux.Handle("/v1/", &httpAPI{service: s})
 }
 
 // RegisterDevelopmentRoutes allows HTTP only from a direct loopback peer.
 // The API process also restricts its development listener to loopback addresses.
 func (s *Service) RegisterDevelopmentRoutes(mux *http.ServeMux) {
-	mux.Handle("/v2/", &httpAPI{service: s, allowLoopbackHTTP: true})
+	mux.Handle("/v1/", &httpAPI{service: s, allowLoopbackHTTP: true})
 }
 
 func loopbackPeer(addr string) bool {
@@ -131,17 +131,17 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := ""
 	switch r.URL.Path {
-	case "/v2/accounts", "/v2/sessions", "/v2/recovery", "/v2/me/password", "/v2/me/recovery-codes":
+	case "/v1/accounts", "/v1/sessions", "/v1/recovery", "/v1/me/password", "/v1/me/recovery-codes":
 		allowed = "POST"
-	case "/v2/me":
+	case "/v1/me":
 		allowed = "GET, PATCH"
-	case "/v2/sessions/current":
+	case "/v1/sessions/current":
 		allowed = "DELETE"
 	default:
 		reply(w, 404, map[string]string{"error": "invalid_request"})
 		return
 	}
-	if r.Method != allowed && !(r.URL.Path == "/v2/me" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)) {
+	if r.Method != allowed && !(r.URL.Path == "/v1/me" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)) {
 		w.Header().Set("Allow", allowed)
 		reply(w, 405, map[string]string{"error": "invalid_request"})
 		return
@@ -149,7 +149,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), RequestTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
-	public := r.URL.Path == "/v2/accounts" || r.URL.Path == "/v2/sessions" || r.URL.Path == "/v2/recovery"
+	public := r.URL.Path == "/v1/accounts" || r.URL.Path == "/v1/sessions" || r.URL.Path == "/v1/recovery"
 	token := ""
 	if !public {
 		var err error
@@ -177,9 +177,9 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	category := 2
-	if r.URL.Path == "/v2/accounts" {
+	if r.URL.Path == "/v1/accounts" {
 		category = 0
-	} else if r.URL.Path == "/v2/sessions" {
+	} else if r.URL.Path == "/v1/sessions" {
 		category = 1
 	}
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -192,7 +192,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/v2/accounts":
+	case "/v1/accounts":
 		var body struct {
 			Username string `json:"username"`
 			Password string `json:"password"`
@@ -207,7 +207,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 201, result)
-	case "/v2/sessions":
+	case "/v1/sessions":
 		var body struct {
 			CIDN     string `json:"cidn"`
 			Password string `json:"password"`
@@ -222,7 +222,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, result)
-	case "/v2/me":
+	case "/v1/me":
 		var body struct {
 			Username string `json:"username"`
 		}
@@ -236,7 +236,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, result)
-	case "/v2/me/password":
+	case "/v1/me/password":
 		var body struct {
 			Current string `json:"current_password"`
 			New     string `json:"new_password"`
@@ -250,7 +250,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 204, nil)
-	case "/v2/me/recovery-codes":
+	case "/v1/me/recovery-codes":
 		var body struct {
 			Current string `json:"current_password"`
 		}
@@ -264,7 +264,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, 200, map[string]any{"recovery_codes": result})
-	case "/v2/recovery":
+	case "/v1/recovery":
 		var body struct {
 			Code string `json:"recovery_code"`
 			New  string `json:"new_password"`

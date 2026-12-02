@@ -11,8 +11,8 @@ metrics have their own packages directly under `src/`.
 
 The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
 request, response and error changes with the client team. Update implementation,
-contracts and relevant tests together. The old WebAuthn `/v1` account routes are
-retired. Only password/CIDN authentication is implemented; 2FA, calling and mobile
+contracts and relevant tests together. The first account API uses `/v1`; only
+password/CIDN authentication is implemented; 2FA, calling and mobile
 auth integration remain future work. Backend tests do not establish mobile or
 manual acceptance.
 
@@ -45,6 +45,19 @@ settings. Auth routes also require a direct loopback peer for HTTP requests;
 forwarded headers cannot bypass this boundary. `APP_ENV=production` and `test`
 require valid TLS certificate/key files and serve HTTPS. Authentication, validation,
 rate limits and session checks remain active in every environment.
+
+## API documentation
+
+`/docs` serves Swagger UI only with `APP_ENV=development`. It uses the canonical
+OpenAPI files embedded from `contracts/rest/`, and requests target the current
+server so custom listen ports work. Production/test register no docs routes,
+including spec and asset URLs. No extra environment flag is needed.
+
+Swagger UI 5.36.0 is bundled under `src/httpserver/swagger/` with its license,
+source revision and asset checksums in `VERSION`. It makes no CDN or online
+validator requests and does not persist authorization across refreshes. Keep real
+credentials out of saved examples and screenshots. To update Swagger UI, replace
+the pinned upstream assets/licenses and refresh `VERSION` checksums together.
 
 ## Database migrations
 

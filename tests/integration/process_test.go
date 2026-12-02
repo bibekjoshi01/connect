@@ -62,6 +62,7 @@ func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary)
+	cmd.Dir = t.TempDir() // Embedded docs must not depend on the checkout directory.
 	cmd.Env = []string{"APP_ENV=" + environment, "DATABASE_URL=" + os.Getenv("TEST_DATABASE_URL"), "API_LISTEN_ADDR=" + addr,
 		"API_TLS_CERT_FILE=" + certFile, "API_TLS_KEY_FILE=" + keyFile}
 	if legacyFlag {
@@ -109,7 +110,22 @@ func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 	if !ready {
 		t.Fatal("API did not become ready over " + scheme)
 	}
-	response, err := client.Get(baseURL + "/v2/me")
+	for _, path := range []string{"/docs", "/docs/openapi/accounts-v1.yaml", "/docs/swagger-ui-bundle.js"} {
+		response, err := client.Get(baseURL + path)
+		if err != nil {
+			t.Fatal("documentation request failed")
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+		want := http.StatusNotFound
+		if environment == "development" {
+			want = http.StatusOK
+		}
+		if response.StatusCode != want {
+			t.Fatalf("%s documentation status = %d, want %d", environment, response.StatusCode, want)
+		}
+	}
+	response, err := client.Get(baseURL + "/v1/me")
 	if err != nil {
 		t.Fatal("protected-profile request failed")
 	}
@@ -123,7 +139,7 @@ func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 		username += "_legacyflag"
 	}
 	payload, _ := json.Marshal(map[string]string{"username": username, "password": "a process integration test phrase"})
-	response, err = client.Post(baseURL+"/v2/accounts", "application/json", bytes.NewReader(payload))
+	response, err = client.Post(baseURL+"/v1/accounts", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		t.Fatal("registration failed")
 	}

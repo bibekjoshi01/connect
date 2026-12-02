@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Connect password and CIDN accounts
-  version: 2.0.0
+  version: 1.0.0
   description: |
     Production/test require HTTPS; development permits HTTP only on loopback.
     CIDN is permanent; username is renameable.
@@ -10,17 +10,17 @@ info:
     Recovery returns CIDN and new codes, revokes all sessions and requires normal login.
     All responses carry Cache-Control no-store. No credentials belong in query strings.
     Unknown/duplicate/missing/null JSON fields, invalid UTF-8 and bodies over 32 KiB
-    are rejected. /v1 account routes are retired. Operational endpoints are unchanged.
+    are rejected. This is the first account API version. Operational endpoints are unchanged.
     See docs/development.md for development, security and migration guidance.
 servers:
-  - url: http://127.0.0.1:8080
-    description: Local development only
+  - url: /
+    description: Current server (HTTP in local development, HTTPS otherwise)
   - url: https://localhost:8443
     description: HTTPS endpoint; configure host/port and trusted certificates
 security:
   - bearerAuth: []
 paths:
-  /v2/accounts:
+  /v1/accounts:
     post:
       operationId: registerAccount
       security: []
@@ -52,7 +52,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/sessions:
+  /v1/sessions:
     post:
       operationId: login
       security: []
@@ -78,7 +78,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/me:
+  /v1/me:
     get:
       operationId: getProfile
       responses:
@@ -114,7 +114,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/sessions/current:
+  /v1/sessions/current:
     delete:
       operationId: logout
       responses:
@@ -122,7 +122,7 @@ paths:
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/recovery:
+  /v1/recovery:
     post:
       operationId: recoverAccount
       security: []
@@ -157,7 +157,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/me/password:
+  /v1/me/password:
     post:
       operationId: changePassword
       description: Current password and session required. Revokes all sessions; recovery codes remain valid. Log in again afterward.
@@ -178,7 +178,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
-  /v2/me/recovery-codes:
+  /v1/me/recovery-codes:
     post:
       operationId: replaceRecoveryCodes
       description: Current password and session required. Replaces all old codes; session expiry does not change.

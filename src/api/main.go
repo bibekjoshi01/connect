@@ -56,6 +56,7 @@ func run(logger *slog.Logger) error {
 		registerRoutes = accountService.RegisterDevelopmentRoutes
 	}
 	srv := httpserver.New(cfg.ListenAddr, httpserver.Options{
+		Environment:    cfg.Environment,
 		Ready:          func(ctx context.Context) error { return database.Ready(ctx, db, migrations.LatestVersion) },
 		ReadyTimeout:   cfg.DBReadyTimeout,
 		DatabaseStats:  db.Stats,

@@ -43,13 +43,13 @@ test:
 	$(GO) test -race -count=1 ./...
 
 lint:
-	@test -z "$$(gofmt -l src tests)" || (echo 'Run make format'; exit 1)
+	@test -z "$$(gofmt -l src tests contracts)" || (echo 'Run make format'; exit 1)
 	$(GO) vet ./...
 
 check: lint test build
 
 format:
-	gofmt -w src tests
+	gofmt -w src tests contracts
 
 integration: build
 	$(PYTHON) scripts/dev.py integration
