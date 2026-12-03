@@ -39,3 +39,37 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestUnixSocketConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		env, addr string
+		valid     bool
+	}{
+		{"production", "unix:/run/connect-server/api.sock", true},
+		{"test", "unix:/run/connect-server/api.sock", true},
+		{"development", "unix:/run/connect-server/api.sock", false},
+		{"production", "unix:relative.sock", false},
+		{"production", "unix:/run/../api.sock", false},
+		{"production", "unix:/", false},
+	} {
+		t.Run(tc.env+tc.addr, func(t *testing.T) {
+			cfg, err := Load(func(key string) string {
+				switch key {
+				case "APP_ENV":
+					return tc.env
+				case "API_LISTEN_ADDR":
+					return tc.addr
+				case "DATABASE_URL":
+					return "postgres://connect:unused@localhost/connect?sslmode=verify-full"
+				}
+				return ""
+			})
+			if (err == nil) != tc.valid {
+				t.Fatalf("socket configuration valid = %v, want %v", err == nil, tc.valid)
+			}
+			if tc.valid && cfg.SocketPath != "/run/connect-server/api.sock" {
+				t.Fatal("wrong socket path")
+			}
+		})
+	}
+}

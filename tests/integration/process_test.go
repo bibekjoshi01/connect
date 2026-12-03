@@ -37,6 +37,7 @@ func testAccountProcess(t *testing.T) {
 			t.Run(name, func(t *testing.T) { testAccountProcessCase(t, environment, legacyFlag) })
 		}
 	}
+	t.Run("systemd Unix socket", testSocketAccountProcess)
 }
 func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 	t.Helper()

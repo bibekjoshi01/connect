@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Config must never be logged: DatabaseURL may contain credentials.
 type Config struct {
 	ListenAddr         string
+	SocketPath         string
 	Environment        string
 	DatabaseURL        string
 	DBMaxOpen          int
@@ -26,14 +29,6 @@ func Load(getenv func(string) string) (Config, error) {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return Config{}, fmt.Errorf("API_LISTEN_ADDR must be host:port: %w", err)
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return Config{}, fmt.Errorf("API_LISTEN_ADDR port must be between 1 and 65535")
-	}
 	cfg := Config{ListenAddr: addr, Environment: getenv("APP_ENV"), DatabaseURL: getenv("DATABASE_URL")}
 	if cfg.Environment == "" {
 		cfg.Environment = "development"
@@ -41,8 +36,24 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.Environment != "development" && cfg.Environment != "test" && cfg.Environment != "production" {
 		return Config{}, fmt.Errorf("APP_ENV must be development, test, or production")
 	}
-	if cfg.Environment == "development" && host != "localhost" && !net.ParseIP(host).IsLoopback() {
-		return Config{}, fmt.Errorf("development HTTP requires a loopback API_LISTEN_ADDR, such as 127.0.0.1:8080")
+	if strings.HasPrefix(addr, "unix:") {
+		path := strings.TrimPrefix(addr, "unix:")
+		if cfg.Environment == "development" || !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.ContainsRune(path, 0) || len(path) > 100 {
+			return Config{}, fmt.Errorf("Unix API_LISTEN_ADDR requires production/test and a clean absolute socket path of at most 100 bytes")
+		}
+		cfg.SocketPath = path
+	} else {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return Config{}, fmt.Errorf("API_LISTEN_ADDR must be host:port or unix:/absolute/path.sock")
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return Config{}, fmt.Errorf("API_LISTEN_ADDR port must be between 1 and 65535")
+		}
+		if cfg.Environment == "development" && host != "localhost" && !net.ParseIP(host).IsLoopback() {
+			return Config{}, fmt.Errorf("development HTTP requires a loopback API_LISTEN_ADDR, such as 127.0.0.1:8080")
+		}
 	}
 	if err := validateDatabaseURL(cfg.DatabaseURL, cfg.Environment); err != nil {
 		return Config{}, err

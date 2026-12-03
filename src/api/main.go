@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,7 @@ import (
 	"connect.local/api/src/httpserver"
 	"connect.local/api/src/migrations"
 	"connect.local/api/src/observability"
+	"connect.local/api/src/transport"
 )
 
 func main() {
@@ -65,6 +67,16 @@ func run(logger *slog.Logger) error {
 		DatabaseStats:  db.Stats,
 		RegisterRoutes: registerRoutes,
 	})
+	var listener net.Listener
+	if cfg.SocketPath != "" {
+		listener, err = transport.SystemdListener(cfg.SocketPath)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		srv.ConnContext = transport.UnixConnContext(cfg.SocketPath)
+		srv.Handler = transport.UnixProxy(srv.Handler)
+	}
 	// net/http TLS errors include peer addresses and may carry untrusted text.
 	// Emit only a static transport event, without forwarding the raw message.
 	srv.ErrorLog = log.New(transportLog{logger}, "", 0)
@@ -76,7 +88,9 @@ func run(logger *slog.Logger) error {
 	go func() { defer close(cleanupDone); accountService.RunCleanup(cleanupCtx) }()
 	defer func() { cleanupCancel(); <-cleanupDone }()
 	go func() {
-		if tlsConfig == nil {
+		if listener != nil {
+			done <- srv.Serve(listener)
+		} else if tlsConfig == nil {
 			done <- srv.ListenAndServe()
 		} else {
 			done <- srv.ListenAndServeTLS("", "")
@@ -86,7 +100,11 @@ func run(logger *slog.Logger) error {
 	if tlsConfig == nil {
 		scheme = "http"
 	}
-	logger.Info("api starting", "address", cfg.ListenAddr, "url", scheme+"://"+cfg.ListenAddr)
+	if cfg.SocketPath != "" {
+		logger.Info("api starting", "address", cfg.ListenAddr, "transport", "nginx Unix socket")
+	} else {
+		logger.Info("api starting", "address", cfg.ListenAddr, "url", scheme+"://"+cfg.ListenAddr)
+	}
 	select {
 	case err := <-done:
 		return err
@@ -107,8 +125,8 @@ func run(logger *slog.Logger) error {
 }
 
 func apiTLSConfig(cfg config.Config, certFile, keyFile string) (*tls.Config, error) {
-	// Development serves HTTP on the loopback listener validated by config.Load.
-	if cfg.Environment == "development" {
+	// Development uses loopback HTTP; the systemd Unix socket uses Nginx HTTPS.
+	if cfg.Environment == "development" || cfg.SocketPath != "" {
 		return nil, nil
 	}
 	if certFile == "" || keyFile == "" {

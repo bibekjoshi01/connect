@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"connect.local/api/src/transport"
 )
 
 type source struct {
@@ -126,7 +128,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.TLS == nil && !(a.allowLoopbackHTTP && loopbackPeer(r.RemoteAddr)) {
+	if !transport.IsHTTPS(r) && !(a.allowLoopbackHTTP && loopbackPeer(r.RemoteAddr)) {
 		reply(w, 400, map[string]string{"error": "https_required"})
 		return
 	}

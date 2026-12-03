@@ -3,7 +3,8 @@ info:
   title: Connect password and CIDN accounts
   version: 1.0.0
   description: |
-    Production/test require HTTPS; development permits HTTP only on loopback.
+    Production/test require HTTPS, directly or through Nginx on a private systemd Unix socket.
+    Development permits HTTP only on loopback.
     CIDN is permanent; username is renameable.
     Login replaces the previous session. Sessions expire absolutely after seven days.
     Recovery needs a recovery code and new password, never a CIDN or active session.

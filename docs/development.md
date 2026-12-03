@@ -49,7 +49,8 @@ Operational endpoints should remain behind private access controls.
 Login permits ten attempts per minute for each direct source-IP/CIDN pair, shared
 across replicas. Failures from a different source no longer lock the whole CIDN.
 The existing per-process source limits and eight-operation KDF cap remain.
-Forwarded IP headers are ignored. A shared public IP still shares limits; this
+Forwarded IP headers are ignored on TCP. The systemd Unix-socket deployment
+trusts only Nginx-overwritten client IP/HTTPS headers on that private transport. A shared public IP still shares limits; this
 policy does not provide a global per-account limit against distributed guessing.
 Deploy behind trusted edge abuse protection when needed; do not blindly trust
 forwarded headers to distinguish users behind a proxy.
@@ -70,7 +71,8 @@ The server exports signals; it does not provision an external alerting service.
 `APP_ENV=development` serves HTTP only on a loopback listener and ignores TLS file
 settings. Auth routes also require a direct loopback peer for HTTP requests;
 forwarded headers cannot bypass this boundary. `APP_ENV=production` and `test`
-require valid TLS certificate/key files and serve HTTPS. Authentication, validation,
+require HTTPS: direct TCP uses certificate/key files; the permission-restricted
+systemd Unix socket accepts Nginx HTTPS metadata instead. See [deployment](deployment.md). Authentication, validation,
 rate limits and session checks remain active in every environment.
 
 ## API documentation

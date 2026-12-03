@@ -70,3 +70,10 @@ func TestTransportLogRedactsPeerAndError(t *testing.T) {
 		t.Fatal("transport log leaked untrusted connection details")
 	}
 }
+
+func TestSystemdUnixTransportUsesNginxTLS(t *testing.T) {
+	tlsConfig, err := apiTLSConfig(config.Config{Environment: "production", SocketPath: "/run/connect-server/api.sock"}, "missing-cert.pem", "missing-key.pem")
+	if err != nil || tlsConfig != nil {
+		t.Fatal("Unix socket transport must use Nginx TLS")
+	}
+}

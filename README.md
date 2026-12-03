@@ -15,12 +15,12 @@ make env
 Edit `.env` using [.env.example](.env.example) as the reference:
 
 - `DATABASE_URL`: PostgreSQL URL with your role, password, host, port and database name. URL-encode reserved characters in credentials.
-- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: required in production; ignored in development. Use absolute paths to your certificate and private key.
+- `API_TLS_CERT_FILE` and `API_TLS_KEY_FILE`: required for direct production TCP; Nginx handles certificates in Unix-socket deployment. Use absolute paths to your certificate and private key.
 - `API_LISTEN_ADDR`: defaults to `127.0.0.1:8080`.
 - `APP_ENV`: `development` locally or `production` on your server.
 
 Development uses HTTP on loopback addresses (`127.0.0.1`, `localhost` or `::1`);
-no certificates are needed. Production uses HTTPS and requires TLS files.
+no certificates are needed. Production uses HTTPS, either directly with TLS files or through Nginx over a private Unix socket.
 Keep those files in `certs/`; only `.gitkeep` is tracked. HTTPS clients must trust
 the certificate's CA and matching hostname/IP. Production and remote PostgreSQL
 connections require verified TLS (`sslmode=verify-full`); local development may
@@ -43,6 +43,9 @@ In development, open [Swagger UI](http://127.0.0.1:8080/docs) to explore and try
 the account and operational APIs. Adjust the port to match `.env`. `/docs` and
 its specs/assets return `404` outside `APP_ENV=development`.
 
+For Nginx, systemd service/socket files and `/var/www/projects/connect-server`,
+follow [deployment commands](docs/deployment.md).
+
 ## Commands
 
 ```bash
@@ -51,6 +54,7 @@ make run                  # Start the API using .env
 make migrate              # Apply migrations
 make migrate ARGS=status  # Show migration status
 make build                # Build executables in .build/
+make release              # Build a Linux deployment archive for Nginx/systemd
 make check                # Formatting, vet, unit tests and builds
 make format               # Format Go code
 make integration          # Requires an empty local connect_test database

@@ -7,7 +7,7 @@ for auth invariants, migrations and testing.
 - Keep the server a modular monolith. Add packages when behavior requires them; keep storage behind account-owned interfaces.
 - Update implementation, contracts and relevant tests together when API behavior changes. Coordinate compatibility with the client team.
 - Preserve permanent CIDNs, renameable unique usernames, one active session, seven-day absolute expiry and atomic recovery/revocation.
-- Keep authentication enabled. Development HTTP must stay on loopback; production/test require HTTPS. Never disable TLS verification or invent cryptography/handshakes.
+- Keep authentication enabled. Development HTTP must stay on loopback; production/test require HTTPS directly or via Nginx on the permission-restricted systemd Unix socket. Trust proxy headers only on that socket. Never disable TLS verification or invent cryptography/handshakes.
 - Never commit or log secrets, passwords, tokens, recovery codes, private keys or production configuration. Only `certs/.gitkeep` belongs in Git.
 - Validate inputs, bound resources and use timeouts. Keep generic authentication errors and existing abuse limits.
 - PostgreSQL is managed manually. Do not add Docker or reset application databases automatically.

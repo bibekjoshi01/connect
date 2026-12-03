@@ -2,6 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 GO ?= go
 PYTHON ?= python3
+RELEASE_ARCH ?= amd64
 GOVULNCHECK_VERSION := v1.10.0
 ROOT_DIR := $(CURDIR)
 BUILD_DIR := $(ROOT_DIR)/.build
@@ -9,7 +10,7 @@ export GOCACHE := $(ROOT_DIR)/.cache/go-build
 export GOMODCACHE := $(ROOT_DIR)/.cache/go-mod
 export CONNECT_API_TEST_BINARY := $(BUILD_DIR)/connect-api
 
-.PHONY: help env run migrate build test lint check format integration security
+.PHONY: help env run migrate build release test lint check format integration security
 
 help:
 	@echo 'Run these commands from the connect-server root:'
@@ -17,6 +18,7 @@ help:
 	@echo '  make migrate      Apply database migrations (ARGS=status or ARGS=down optional)'
 	@echo '  make run          Start the API using .env'
 	@echo '  make build        Build API and migration executables in .build/'
+	@echo '  make release      Build a Linux deployment archive (RELEASE_ARCH=arm64 optional)'
 	@echo '  make test         Run Python and Go unit tests'
 	@echo '  make lint         Check Go formatting and run go vet'
 	@echo '  make check        Run lint, unit tests and builds'
@@ -37,6 +39,10 @@ build:
 	mkdir -p "$(BUILD_DIR)"
 	$(GO) build -trimpath -o "$(BUILD_DIR)/connect-api" ./src/api
 	$(GO) build -trimpath -o "$(BUILD_DIR)/connect-migrate" ./src/migrate
+
+release:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(RELEASE_ARCH) $(MAKE) build
+	$(PYTHON) scripts/package_release.py --arch $(RELEASE_ARCH)
 
 test:
 	$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
