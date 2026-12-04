@@ -12,11 +12,21 @@ import (
 )
 
 type Metrics struct {
+	PushSent           atomic.Uint64
+	PushFailures       atomic.Uint64
 	Requests           atomic.Uint64
 	RequestNanoseconds atomic.Uint64
 	ReadinessChecks    atomic.Uint64
 	ReadinessFailures  atomic.Uint64
 	auth               [accounts.EventCount][accounts.OutcomeCount]atomic.Uint64
+}
+
+func (m *Metrics) ObservePush(success bool) {
+	if success {
+		m.PushSent.Add(1)
+	} else {
+		m.PushFailures.Add(1)
+	}
 }
 
 func (m *Metrics) ObserveRequest(duration time.Duration) { m.RequestNanoseconds.Add(uint64(duration)) }
@@ -40,6 +50,7 @@ connect_db_idle_connections %d
 # TYPE connect_db_wait_total counter
 connect_db_wait_total %d
 `, m.Requests.Load(), float64(m.RequestNanoseconds.Load())/float64(time.Second), m.ReadinessChecks.Load(), m.ReadinessFailures.Load(), stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount)
+	_, _ = fmt.Fprintf(w, "# TYPE connect_push_sent_total counter\nconnect_push_sent_total %d\n# TYPE connect_push_failures_total counter\nconnect_push_failures_total %d\n", m.PushSent.Load(), m.PushFailures.Load())
 	_, _ = fmt.Fprintln(w, "# TYPE connect_auth_events_total counter")
 	for event := accounts.Event(0); event < accounts.EventCount; event++ {
 		for outcome := accounts.Outcome(0); outcome < accounts.OutcomeCount; outcome++ {

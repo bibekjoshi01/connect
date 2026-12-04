@@ -3,7 +3,6 @@ package signaling
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,14 +123,11 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(1024)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	p, failure := s.join(profile, time.Now())
+	p, failure := s.joinAuthenticated(profile, tokenTag(token), time.Now())
 	if p == nil {
 		_ = conn.Close(websocket.StatusTryAgainLater, failure)
 		return
 	}
-	s.mu.Lock()
-	p.sessionTag = sha256.Sum256([]byte(token))
-	s.mu.Unlock()
 	defer s.leave(p)
 	written := make(chan struct{})
 	go func() {
@@ -163,7 +159,13 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if current, err := s.authenticate(ctx, token); err != nil || current.AccountID != profile.AccountID {
 			return
 		}
+		if cmd.Type == "invite" {
+			s.prepareCallee(ctx, cmd.ToCIDN)
+		}
 		s.command(p, cmd, time.Now())
+		if cmd.Type == "invite" {
+			s.notifyWake(p)
+		}
 	}
 }
 func (s *Service) write(ctx context.Context, conn *websocket.Conn, p *peer, token string) {

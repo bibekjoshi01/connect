@@ -174,8 +174,11 @@ func testAccounts(t *testing.T, db *sql.DB) {
 			t.Fatal("DB accepted two active sessions")
 		}
 		provider, _ := migrations.New(db)
-		if _, err := provider.Down(context.Background()); err == nil {
+		if _, err := provider.DownTo(context.Background(), 0); err == nil {
 			t.Fatal("downgrade removed accounts")
+		}
+		if _, err := provider.Up(context.Background()); err != nil {
+			t.Fatal("restore additive migrations", err)
 		}
 	})
 	t.Run("login logout rename and hard expiry", func(t *testing.T) {

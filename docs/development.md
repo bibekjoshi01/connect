@@ -12,7 +12,7 @@ metrics have their own packages directly under `src/`.
 The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
 request, response and error changes with the client team. Update implementation,
 contracts and relevant tests together. The first account API uses `/v1`; password/CIDN authentication and foreground call signaling are implemented. 2FA,
-native media and mobile calling integration remain future work. Backend tests do not establish mobile or
+Android native voice uses the authenticated WSS relay; incoming call delivery can use FCM. 2FA remains future work. Backend tests do not establish mobile or
 manual acceptance.
 
 ## Auth behavior to preserve
@@ -71,7 +71,7 @@ The server exports signals; it does not provision an external alerting service.
 settings. Auth routes also require a direct loopback peer for HTTP requests;
 forwarded headers cannot bypass this boundary. `APP_ENV=production` and `test`
 require HTTPS: direct TCP uses certificate/key files; the permission-restricted
-systemd Unix socket accepts Nginx HTTPS metadata instead. See [deployment](deployment.md). Authentication, validation,
+systemd Unix socket accepts Nginx HTTPS metadata instead. See [deployment](deploy.md). Authentication, validation,
 rate limits and session checks remain active in every environment.
 
 ## API documentation
@@ -154,8 +154,7 @@ automated checks do not imply manual or device acceptance.
 WebSocket transport. `contracts/signaling/v1.md` is the canonical wire contract.
 Identity comes from the account service; clients cannot submit a caller identity.
 Every command and outbound event revalidates the session, with a two-second
-periodic check. Database errors fail closed. The new socket replaces the old one
-and disconnect ends its call. Account/auth rules and database schema are unchanged.
+periodic check. Database errors fail closed. The new socket replaces the old one. A pending pushed invite survives callee socket loss until its 30-second deadline, and can be adopted only by the same live session. Active call disconnect ends the call.
 
 Server tests open real local TLS WebSockets and check routing, participant
 authority, state races, strict envelopes, limits, revocation and HTTP-deadline
@@ -179,3 +178,16 @@ malformed/replayed audio or disconnect closes both media sockets. Queues retain
 six frames and drop oldest; session checks run periodically rather than per frame.
 The server relays but never records audio, with TLS on each leg and no E2EE claim.
 See `contracts/signaling/media-v1.md` for packet/bound/trust details.
+
+## Incoming Android calls
+
+Migration 2 adds session-bound private push registrations; apply `connect-migrate up`
+before starting this build. Rollback refuses to discard registrations. See
+[push contract](../contracts/signaling/push-v1.md) and [deployment](deploy.md).
+Only a live session's registration can receive an invite; a replacement session
+cannot adopt a previous session's call. Push is a bounded, expiring notification hint;
+answer requires an authenticated server snapshot. Four workers and a 32-job queue
+bound FCM delivery. A failed push does not turn acceptance into authority.
+`connect_push_sent_total` and `connect_push_failures_total` expose delivery attempts
+without device tokens, call IDs or user labels. FCM success is provider acceptance,
+not proof that a phone rang. One API process owns all calls; restarts end calls.

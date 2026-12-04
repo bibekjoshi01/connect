@@ -57,7 +57,8 @@ func Ready(ctx context.Context, db *sql.DB, expectedVersion int64) error {
   AND to_regclass('connect.sessions') IS NOT NULL
   AND to_regclass('connect.recovery_codes') IS NOT NULL
   AND to_regclass('connect.auth_limits') IS NOT NULL
- FROM public.goose_db_version WHERE is_applied`).Scan(&version, &authSchemaExists)
+  AND ($1 < 2 OR to_regclass('connect.push_devices') IS NOT NULL)
+ FROM public.goose_db_version WHERE is_applied`, expectedVersion).Scan(&version, &authSchemaExists)
 	if err != nil {
 		return errors.New("PostgreSQL readiness unavailable")
 	}

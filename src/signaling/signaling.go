@@ -51,13 +51,16 @@ type Event struct {
 	Call      *Snapshot `json:"call,omitempty"`
 }
 type peer struct {
-	profile    accounts.Profile
-	out        chan Event
-	done       chan struct{}
-	stopped    bool
-	callID     string
-	sessionTag [sha256.Size]byte
-	media      *mediaPeer
+	profile      accounts.Profile
+	out          chan Event
+	done         chan struct{}
+	stopped      bool
+	callID       string
+	sessionTag   [sha256.Size]byte
+	media        *mediaPeer
+	virtual      bool
+	virtualUntil time.Time
+	pushTarget   *accounts.PushTarget
 }
 type call struct {
 	id             string
@@ -65,6 +68,8 @@ type call struct {
 	state, reason  string
 	version        int
 	deadline       time.Time
+	pushRequested  bool
+	wakeTarget     *accounts.PushTarget
 }
 type quota struct {
 	window                         time.Time
@@ -79,14 +84,24 @@ type Service struct {
 	calls       map[string]*call
 	quotas      map[string]*quota
 	closed      bool
+	wakeup      Wakeup
+	wakeJobs    chan wakeJob
 }
 
 func New(auth Authenticate, development bool) *Service {
-	return &Service{auth: auth, development: development, peers: make(map[string]*peer), calls: make(map[string]*call), quotas: make(map[string]*quota)}
+	return &Service{auth: auth, development: development, peers: make(map[string]*peer), calls: make(map[string]*call), quotas: make(map[string]*quota), wakeJobs: make(chan wakeJob, 32)}
 }
 
 // Run expires calls even when no participant sends another command.
 func (s *Service) Run(ctx context.Context) {
+	var workers sync.WaitGroup
+	if s.wakeup != nil {
+		for range 4 {
+			workers.Add(1)
+			go func() { defer workers.Done(); s.runWakeups(ctx) }()
+		}
+	}
+	defer workers.Wait()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	defer s.Close()
@@ -147,6 +162,9 @@ func (s *Service) quota(cidn string, now time.Time) *quota {
 	return q
 }
 func (s *Service) join(profile accounts.Profile, now time.Time) (*peer, string) {
+	return s.joinAuthenticated(profile, [32]byte{}, now)
+}
+func (s *Service) joinAuthenticated(profile accounts.Profile, tag [32]byte, now time.Time) (*peer, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -162,12 +180,25 @@ func (s *Service) join(profile accounts.Profile, now time.Time) (*peer, string) 
 	if old == nil && len(s.peers) >= maxPeers {
 		return nil, "unavailable"
 	}
-	if old != nil {
+	var pending *call
+	if old != nil && old.virtual && old.sessionTag == tag {
+		if c := s.calls[old.callID]; c != nil && c.state == "ringing" && c.callee == old {
+			pending = c
+			stop(old)
+		}
+	}
+	if old != nil && pending == nil {
 		s.disconnect(old, now)
 	}
-	p := &peer{profile: profile, out: make(chan Event, 32), done: make(chan struct{})}
+	p := &peer{profile: profile, sessionTag: tag, out: make(chan Event, 32), done: make(chan struct{})}
 	s.peers[profile.CIDN] = p
 	emit(p, Event{Type: "ready"})
+	if pending != nil {
+		pending.callee = p
+		p.callID = pending.id
+		pending.version++
+		s.notify(pending)
+	}
 	return p, ""
 }
 func (s *Service) leave(p *peer) {
@@ -176,6 +207,14 @@ func (s *Service) leave(p *peer) {
 	s.disconnect(p, time.Now())
 }
 func (s *Service) disconnect(p *peer, now time.Time) {
+	if c := s.calls[p.callID]; c != nil && c.state == "ringing" && c.callee == p && c.wakeTarget != nil && !p.virtual && !s.closed {
+		placeholder := &peer{profile: p.profile, sessionTag: p.sessionTag, virtual: true, pushTarget: c.wakeTarget,
+			callID: c.id, out: make(chan Event, 32), done: make(chan struct{})}
+		s.peers[p.profile.CIDN] = placeholder
+		c.callee = placeholder
+		stop(p)
+		return
+	}
 	if c := s.calls[p.callID]; c != nil && c.state != "ended" {
 		s.end(c, "disconnected", now)
 	}
@@ -209,6 +248,20 @@ func (s *Service) end(c *call, reason string, now time.Time) {
 			p.media = nil
 		}
 	}
+	if c.wakeTarget != nil && s.wakeup != nil {
+		select {
+		case s.wakeJobs <- wakeJob{target: *c.wakeTarget, id: c.id, caller: c.caller.profile, deadline: now.Add(30 * time.Second), ended: true}:
+		default:
+		}
+	}
+	for _, p := range []*peer{c.caller, c.callee} {
+		if p.virtual {
+			if s.peers[p.profile.CIDN] == p {
+				delete(s.peers, p.profile.CIDN)
+			}
+			stop(p)
+		}
+	}
 	s.notify(c)
 }
 func (s *Service) expire(now time.Time) {
@@ -225,6 +278,12 @@ func (s *Service) expire(now time.Time) {
 			s.end(c, "hangup", now)
 		case "ended":
 			delete(s.calls, id)
+		}
+	}
+	for cidn, p := range s.peers {
+		if p.virtual && p.callID == "" && !now.Before(p.virtualUntil) {
+			stop(p)
+			delete(s.peers, cidn)
 		}
 	}
 	for cidn, q := range s.quotas {

@@ -20,8 +20,10 @@ import (
 	"connect.local/api/src/httpserver"
 	"connect.local/api/src/migrations"
 	"connect.local/api/src/observability"
+	"connect.local/api/src/push"
 	"connect.local/api/src/signaling"
 	"connect.local/api/src/transport"
+	"path/filepath"
 )
 
 func main() {
@@ -55,12 +57,28 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	metrics := &observability.Metrics{}
-	accountService := accounts.New(accountspg.New(db), accounts.WithObserver(observability.NewAuthMonitor(logger, metrics)))
+	accountRepo := accountspg.New(db)
+	accountService := accounts.New(accountRepo, accounts.WithObserver(observability.NewAuthMonitor(logger, metrics)))
 	registerRoutes := accountService.RegisterRoutes
 	if cfg.Environment == "development" {
 		registerRoutes = accountService.RegisterDevelopmentRoutes
 	}
 	signals := signaling.New(accountService.Profile, cfg.Environment == "development")
+	project, credentials := os.Getenv("FCM_PROJECT_ID"), os.Getenv("FCM_CREDENTIALS_FILE")
+	if project != "" || credentials != "" {
+		if project == "" || !filepath.IsAbs(credentials) {
+			return errors.New("FCM requires project ID and absolute credentials-file path")
+		}
+		sender, err := push.New(ctx, project, credentials)
+		if err != nil {
+			return errors.New("FCM credentials configuration unavailable")
+		}
+		sender.Observe = metrics.ObservePush
+		signals.SetWakeup(&push.Dispatcher{Store: accountRepo, Sender: sender})
+	} else {
+		logger.Warn("incoming push is not configured")
+	}
+
 	accountRoutes := registerRoutes
 	registerRoutes = func(mux *http.ServeMux) {
 		accountRoutes(mux)

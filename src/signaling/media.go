@@ -2,7 +2,6 @@ package signaling
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
 	"net/http"
 	"time"
@@ -36,7 +35,7 @@ func (s *Service) mediaOwner(profile accounts.Profile, token, id string) *peer {
 	p := s.peers[profile.CIDN]
 	c := s.calls[id]
 	if s.closed || p == nil || p.stopped || p.profile.AccountID != profile.AccountID ||
-		p.sessionTag != sha256.Sum256([]byte(token)) || c == nil || p.callID != id ||
+		p.sessionTag != tokenTag(token) || c == nil || p.callID != id ||
 		(c.caller != p && c.callee != p) || (c.state != "accepted" && c.state != "connected") {
 		return nil
 	}

@@ -83,6 +83,33 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '429': {$ref: '#/components/responses/Limited'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/me/push-token:
+    put:
+      operationId: registerIncomingCallPush
+      description: Idempotently associates an Android FCM token with this live session. Revoked/expired sessions cannot register or receive calls. Treat the token as private device metadata.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, minLength: 20, maxLength: 4096, writeOnly: true}
+      responses:
+        '204': {description: Registration saved}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: unregisterIncomingCallPush
+      description: Idempotently removes this session's incoming-call push registration.
+      responses:
+        '204': {description: Registration removed}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /v1/me:
     get:
       operationId: getProfile
