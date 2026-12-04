@@ -30,3 +30,5 @@ __pycache__/
 # Private Firebase server credentials
 firebase-admin*.json
 service-account*.json
+
+/secrets/

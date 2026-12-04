@@ -11,9 +11,7 @@ metrics have their own packages directly under `src/`.
 
 The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
 request, response and error changes with the client team. Update implementation,
-contracts and relevant tests together. The first account API uses `/v1`; password/CIDN authentication and foreground call signaling are implemented. 2FA,
-Android native voice uses the authenticated WSS relay; incoming call delivery can use FCM. 2FA remains future work. Backend tests do not establish mobile or
-manual acceptance.
+contracts and relevant tests together. The first account API uses `/v1`. Password/CIDN authentication, call signaling, a trusted WSS voice relay and incoming push are implemented. 2FA remains future work. Backend tests do not establish physical-device or manual acceptance.
 
 ## Auth behavior to preserve
 
