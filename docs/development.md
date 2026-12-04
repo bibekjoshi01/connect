@@ -162,3 +162,10 @@ authority, state races, strict envelopes, limits, revocation and HTTP-deadline
 reset. The PostgreSQL process integration suite also exercises signaling using real
 sessions. No production accounts are used. This is call control only; acceptance
 does not imply a media connection or background ringing.
+
+Run `make signaling-interop` with the sibling client checkout available (or pass
+`CLIENT_DIR=/path/to/connect-client`). It starts the real Go signaling service on
+loopback and runs two real Dart controllers/transport clients with temporary,
+private synthetic sessions. This verifies wire compatibility and two-way call
+control without a production account or phone. It does not verify PostgreSQL auth,
+Nginx, Android lifecycle, audio or deployed-server acceptance.
