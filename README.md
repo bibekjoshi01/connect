@@ -43,8 +43,8 @@ In development, open [Swagger UI](http://127.0.0.1:8080/docs) to explore and try
 the account and operational APIs. Adjust the port to match `.env`. `/docs` and
 its specs/assets return `404` outside `APP_ENV=development`.
 
-For Nginx, systemd service/socket files and `/var/www/projects/connect-server`,
-follow [deployment commands](docs/deployment.md).
+For updates to the existing manual Nginx/systemd deployment in
+`/var/www/projects/connect-server`, follow [deployment commands](docs/deploy.md).
 
 ## Commands
 

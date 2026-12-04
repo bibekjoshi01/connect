@@ -1,48 +1,47 @@
-1. On your Mac, inside connect-server:
+# Update the existing VPS
 
+Existing manual PostgreSQL, systemd service/socket and HTTPS Nginx setup is assumed.
+Build from the current local checkout. This VPS uses the Linux amd64 archive.
+The archive contains binaries, public notices and `.env.example`; Nginx/systemd
+files are managed on the VPS. Never upload the local `.env` or private keys.
+
+## 1. Build and upload from your Mac
+
+From `connect-server`:
+
+```bash
 make release
-
-scp .build/connect-server-linux-amd64.tar.gz \
-  finora@200.234.39.3:connect-deploy/
-
-
-2. Connect to the VPS and replace the binaries:
-
+ssh finora@200.234.39.3 'mkdir -p ~/connect-deploy'
+scp .build/connect-server-linux-amd64.tar.gz finora@200.234.39.3:connect-deploy/
 ssh finora@200.234.39.3
+```
 
+## 2. Replace binaries on the VPS
+
+Keep the existing `.env`, certificates, database and service files:
+
+```bash
 sudo systemctl stop connect-server.socket connect-server.service
-
+sudo cp -p /var/www/projects/connect-server/bin/connect-api /var/www/projects/connect-server/bin/connect-api.previous
 sudo tar --no-same-owner \
   -xzf "$HOME/connect-deploy/connect-server-linux-amd64.tar.gz" \
   -C /var/www/projects \
   --wildcards \
   'connect-server/bin/*' \
   'connect-server/licenses/*'
-
-3. Apply migrations and start again:
-
-sudo systemd-run --wait --pipe --collect \
-  --unit=connect-server-migrate \
-  -p User=connect \
-  -p Group=connect \
-  -p WorkingDirectory=/var/www/projects/connect-server \
-  -p EnvironmentFile=/var/www/projects/connect-server/.env \
-  /var/www/projects/connect-server/bin/connect-migrate up
-
-4. 
-
 sudo systemctl start connect-server.socket connect-server.service
+sudo systemctl status connect-server.service --no-pager -l
+sudo curl --fail --unix-socket /run/connect-server/api.sock http://localhost/readyz
+```
 
-sudo curl --fail \
-  --unix-socket /run/connect-server/api.sock \
-  http://localhost/readyz
+This signaling update needs no new migration or `.env` setting. For future schema
+updates, apply migrations before restarting; never reset the application database.
 
+## 3. Enable WebSocket forwarding in Nginx
 
-## WebSocket signaling
-
-Before using mobile signaling, add this exact location inside the existing HTTPS
-`server` block in `/etc/nginx/conf.d/connect-server.conf`. Keep the existing REST
-location and TLS configuration. This location must use the same private socket:
+Edit `/etc/nginx/conf.d/connect-server.conf`. Add this location inside the existing
+HTTPS `server` block for `connect.bibekjoshi01.com.np`, next to the REST location.
+Keep the existing REST and TLS configuration:
 
 ```nginx
 location = /v1/signaling {
@@ -65,8 +64,23 @@ Validate and reload on the VPS:
 
 ```bash
 sudo nginx -t && sudo systemctl reload nginx
+curl --max-time 10 -i https://connect.bibekjoshi01.com.np/v1/signaling
 ```
 
-Run one API process for this milestone. Presence/call state is in memory; a
-restart ends existing calls. No new `.env` settings or migration are required.
-This enables foreground signaling only, not audio, TURN or background notifications.
+The unauthenticated request should return JSON `401` with `{"error":"unauthorized"}`.
+This proves routing/auth are reachable, not that a WebSocket upgrade or a full call
+works. If needed, inspect `sudo journalctl -u connect-server.service -n 30 --no-pager`.
+
+## 4. Test the current app on two phones
+
+From `connect-client` on your Mac, build `make apk` and install
+`app/build/app/outputs/flutter-apk/app-debug.apk` on both phones. Use different
+accounts. Keep both apps open and both phones unlocked. If a connection banner
+appears, tap Connect. Dial the other CIDN; the receiver should see an incoming-call
+screen. Test accept/reject, caller cancellation and hang-up in both directions.
+
+There is no audible ringtone, vibration or voice audio yet. Acceptance is call
+control only. Background/locked-screen delivery is not implemented. Test these
+phone behaviors explicitly; local interoperability tests do not establish them.
+Run one API process for this milestone: presence/call state is in memory and a
+restart ends existing calls. Redis and TURN are not required for this stage.
