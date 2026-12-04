@@ -89,7 +89,13 @@ func TestMobileSignalingInterop(t *testing.T) {
 		}
 		reasons[call.reason] = true
 	}
-	if len(s.calls) != 4 || !reasons["hangup"] || !reasons["rejected"] || !reasons["cancelled"] || !reasons["disconnected"] {
+	connectedVoice := false
+	for _, c := range s.calls {
+		if c.version >= 4 && c.reason == "hangup" {
+			connectedVoice = true
+		}
+	}
+	if len(s.calls) != 5 || !connectedVoice || !reasons["hangup"] || !reasons["rejected"] || !reasons["cancelled"] || !reasons["disconnected"] {
 		t.Fatal("Dart clients did not exercise all expected call transitions")
 	}
 }
