@@ -37,3 +37,36 @@ sudo curl --fail \
   --unix-socket /run/connect-server/api.sock \
   http://localhost/readyz
 
+
+## WebSocket signaling
+
+Before using mobile signaling, add this exact location inside the existing HTTPS
+`server` block in `/etc/nginx/conf.d/connect-server.conf`. Keep the existing REST
+location and TLS configuration. This location must use the same private socket:
+
+```nginx
+location = /v1/signaling {
+    proxy_pass http://unix:/run/connect-server/api.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header Forwarded "";
+    proxy_buffering off;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+}
+```
+
+Validate and reload on the VPS:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Run one API process for this milestone. Presence/call state is in memory; a
+restart ends existing calls. No new `.env` settings or migration are required.
+This enables foreground signaling only, not audio, TURN or background notifications.

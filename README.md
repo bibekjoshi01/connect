@@ -1,6 +1,6 @@
 # Connect Server
 
-Go API for accounts, CIDN login, seven-day sessions and recovery codes.
+Go API for accounts, CIDN login, seven-day sessions, recovery codes and foreground call signaling.
 
 ## Setup
 
@@ -76,3 +76,13 @@ Current API contracts:
 
 - [Accounts v1](contracts/rest/accounts-v1.openapi.yaml)
 - [Health, readiness and metrics](contracts/rest/health-v1.openapi.yaml)
+
+## Calling milestone
+
+`/v1/signaling` coordinates authenticated foreground calls over WebSocket. It
+supports invite, accept, reject, cancel and hang-up, with busy/offline errors,
+timeouts and session revocation. It carries no audio and supports one API process.
+The canonical [signaling contract](contracts/signaling/v1.md) defines messages and
+limits. No extra environment variables, DB migration, Redis or TURN are needed.
+Nginx needs the WebSocket headers described in [deployment notes](docs/deploy.md).
+Native media and mobile call integration are the next milestones.

@@ -14,3 +14,6 @@ for auth invariants, migrations and testing.
 - Integration tests may mutate only a dedicated empty local `connect_test` database.
 - Run `make check` for Go changes and `make integration` for database/auth behavior. Run `make security` for dependency changes. Report checks that could not run.
 - Do not claim deployment, mobile integration or manual acceptance based on backend tests.
+
+- Foreground signaling lives in `src/signaling`; maintain `contracts/signaling/v1.md` with behavior. Use server-derived identity and live session checks. Keep bounded queues, deadlines, single-process ownership and participant-only transitions. Never equate acceptance with connected audio.
+- Connect implements its own native VoIP pipeline; do not add WebRTC or a complete calling SDK. Use reviewed protocol/crypto libraries rather than inventing cryptography.

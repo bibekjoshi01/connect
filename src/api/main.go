@@ -20,6 +20,7 @@ import (
 	"connect.local/api/src/httpserver"
 	"connect.local/api/src/migrations"
 	"connect.local/api/src/observability"
+	"connect.local/api/src/signaling"
 	"connect.local/api/src/transport"
 )
 
@@ -59,6 +60,13 @@ func run(logger *slog.Logger) error {
 	if cfg.Environment == "development" {
 		registerRoutes = accountService.RegisterDevelopmentRoutes
 	}
+	signals := signaling.New(accountService.Profile, cfg.Environment == "development")
+	accountRoutes := registerRoutes
+	registerRoutes = func(mux *http.ServeMux) {
+		accountRoutes(mux)
+		signals.RegisterRoutes(mux)
+	}
+	defer signals.Close()
 	srv := httpserver.New(cfg.ListenAddr, httpserver.Options{
 		Environment:    cfg.Environment,
 		Metrics:        metrics,
@@ -67,6 +75,7 @@ func run(logger *slog.Logger) error {
 		DatabaseStats:  db.Stats,
 		RegisterRoutes: registerRoutes,
 	})
+	srv.RegisterOnShutdown(signals.Close)
 	var listener net.Listener
 	if cfg.SocketPath != "" {
 		listener, err = transport.SystemdListener(cfg.SocketPath)
@@ -86,7 +95,9 @@ func run(logger *slog.Logger) error {
 	defer cleanupCancel()
 	cleanupDone := make(chan struct{})
 	go func() { defer close(cleanupDone); accountService.RunCleanup(cleanupCtx) }()
-	defer func() { cleanupCancel(); <-cleanupDone }()
+	signalsDone := make(chan struct{})
+	go func() { defer close(signalsDone); signals.Run(cleanupCtx) }()
+	defer func() { cleanupCancel(); <-cleanupDone; <-signalsDone }()
 	go func() {
 		if listener != nil {
 			done <- srv.Serve(listener)

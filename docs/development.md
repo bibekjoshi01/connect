@@ -11,9 +11,8 @@ metrics have their own packages directly under `src/`.
 
 The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
 request, response and error changes with the client team. Update implementation,
-contracts and relevant tests together. The first account API uses `/v1`; only
-password/CIDN authentication is implemented; 2FA, calling and mobile
-auth integration remain future work. Backend tests do not establish mobile or
+contracts and relevant tests together. The first account API uses `/v1`; password/CIDN authentication and foreground call signaling are implemented. 2FA,
+native media and mobile calling integration remain future work. Backend tests do not establish mobile or
 manual acceptance.
 
 ## Auth behavior to preserve
@@ -148,3 +147,18 @@ Check `/healthz` for liveness and `/readyz` for database/schema readiness.
 Keep tokens, passwords, recovery codes and private environment values out of
 saved examples, screenshots and test reports. Record what was actually tested;
 automated checks do not imply manual or device acceptance.
+
+## Signaling ownership
+
+`src/signaling` owns process-local presence, bounded call state and authenticated
+WebSocket transport. `contracts/signaling/v1.md` is the canonical wire contract.
+Identity comes from the account service; clients cannot submit a caller identity.
+Every command and outbound event revalidates the session, with a two-second
+periodic check. Database errors fail closed. The new socket replaces the old one
+and disconnect ends its call. Account/auth rules and database schema are unchanged.
+
+Server tests open real local TLS WebSockets and check routing, participant
+authority, state races, strict envelopes, limits, revocation and HTTP-deadline
+reset. The PostgreSQL process integration suite also exercises signaling using real
+sessions. No production accounts are used. This is call control only; acceptance
+does not imply a media connection or background ringing.
