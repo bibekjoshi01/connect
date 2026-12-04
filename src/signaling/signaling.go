@@ -68,6 +68,7 @@ type call struct {
 	state, reason  string
 	version        int
 	deadline       time.Time
+	resumeUntil    time.Time
 	pushRequested  bool
 	wakeTarget     *accounts.PushTarget
 }
@@ -181,20 +182,34 @@ func (s *Service) joinAuthenticated(profile accounts.Profile, tag [32]byte, now 
 		return nil, "unavailable"
 	}
 	var pending *call
-	if old != nil && old.virtual && old.sessionTag == tag {
-		if c := s.calls[old.callID]; c != nil && c.state == "ringing" && c.callee == old {
-			pending = c
-			stop(old)
+	if old != nil && old.sessionTag == tag {
+		if c := s.calls[old.callID]; c != nil {
+			if old.virtual && c.state == "ringing" && c.callee == old {
+				pending = c
+			} else if c.state == "connected" && (c.caller == old || c.callee == old) {
+				s.interruptMedia(c, now)
+				pending = c
+			}
+			if pending != nil {
+				stop(old)
+			}
 		}
 	}
 	if old != nil && pending == nil {
+		if c := s.calls[old.callID]; c != nil && c.state != "ended" {
+			s.end(c, "disconnected", now)
+		}
 		s.disconnect(old, now)
 	}
 	p := &peer{profile: profile, sessionTag: tag, out: make(chan Event, 32), done: make(chan struct{})}
 	s.peers[profile.CIDN] = p
 	emit(p, Event{Type: "ready"})
 	if pending != nil {
-		pending.callee = p
+		if pending.caller == old {
+			pending.caller = p
+		} else {
+			pending.callee = p
+		}
 		p.callID = pending.id
 		pending.version++
 		s.notify(pending)
@@ -207,6 +222,13 @@ func (s *Service) leave(p *peer) {
 	s.disconnect(p, time.Now())
 }
 func (s *Service) disconnect(p *peer, now time.Time) {
+	if s.peers[p.profile.CIDN] != p {
+		stop(p)
+		return
+	}
+	if s.detachEstablished(p, s.calls[p.callID], now) {
+		return
+	}
 	if c := s.calls[p.callID]; c != nil && c.state == "ringing" && c.callee == p && c.wakeTarget != nil && !p.virtual && !s.closed {
 		placeholder := &peer{profile: p.profile, sessionTag: p.sessionTag, virtual: true, pushTarget: c.wakeTarget,
 			callID: c.id, out: make(chan Event, 32), done: make(chan struct{})}
@@ -266,6 +288,9 @@ func (s *Service) end(c *call, reason string, now time.Time) {
 }
 func (s *Service) expire(now time.Time) {
 	for id, c := range s.calls {
+		if c.state != "ended" && !c.resumeUntil.IsZero() && !now.Before(c.resumeUntil) {
+			s.end(c, "disconnected", now)
+		}
 		if now.Before(c.deadline) {
 			continue
 		}

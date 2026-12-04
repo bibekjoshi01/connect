@@ -19,6 +19,7 @@ type mediaPeer struct {
 	out             chan []byte
 	done            chan struct{}
 	stopped         bool
+	terminal        bool
 	lastPacket      time.Time
 	initialized     bool
 	sequence        uint16
@@ -34,7 +35,7 @@ func stopMedia(m *mediaPeer) {
 func (s *Service) mediaOwner(profile accounts.Profile, token, id string) *peer {
 	p := s.peers[profile.CIDN]
 	c := s.calls[id]
-	if s.closed || p == nil || p.stopped || p.profile.AccountID != profile.AccountID ||
+	if s.closed || p == nil || p.stopped || p.virtual || p.profile.AccountID != profile.AccountID ||
 		p.sessionTag != tokenTag(token) || c == nil || p.callID != id ||
 		(c.caller != p && c.callee != p) || (c.state != "accepted" && c.state != "connected") {
 		return nil
@@ -75,9 +76,12 @@ func (s *Service) serveMediaHTTP(w http.ResponseWriter, r *http.Request) {
 		p.media = m
 		c := s.calls[id]
 		if c.caller.media != nil && c.callee.media != nil {
+			if c.state != "connected" {
+				c.deadline = time.Now().Add(4 * time.Hour)
+			}
 			c.state = "connected"
+			c.resumeUntil = time.Time{}
 			c.version++
-			c.deadline = time.Now().Add(4 * time.Hour)
 			s.notify(c)
 		}
 	}
@@ -91,7 +95,11 @@ func (s *Service) serveMediaHTTP(w http.ResponseWriter, r *http.Request) {
 		if p.media == m {
 			p.media = nil
 			if c := s.calls[id]; c != nil && c.state != "ended" {
-				s.end(c, "disconnected", time.Now())
+				if c.state == "connected" && !m.terminal {
+					s.interruptMedia(c, time.Now())
+				} else {
+					s.end(c, "disconnected", time.Now())
+				}
 			}
 		}
 		stopMedia(m)
@@ -110,6 +118,9 @@ func (s *Service) serveMediaHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		frames++
 		if kind != websocket.MessageBinary || !validMediaPacket(raw) || frames > 100 {
+			s.mu.Lock()
+			m.terminal = true
+			s.mu.Unlock()
 			return
 		}
 		if !s.forwardMedia(m, raw, time.Now()) {
@@ -133,6 +144,7 @@ func (s *Service) forwardMedia(m *mediaPeer, raw []byte, now time.Time) bool {
 	if m.initialized {
 		delta := uint16(seq - m.sequence)
 		if delta == 0 || delta >= 32768 || ssrc != m.ssrc || stamp != m.timestamp+uint32(delta)*160 {
+			m.terminal = true
 			return false
 		}
 	}
@@ -141,7 +153,7 @@ func (s *Service) forwardMedia(m *mediaPeer, raw []byte, now time.Time) bool {
 	m.timestamp = stamp
 	m.ssrc = ssrc
 	m.lastPacket = now
-	if c.state != "connected" {
+	if c.state != "connected" || !c.resumeUntil.IsZero() {
 		return true
 	}
 	other := c.caller
@@ -191,6 +203,9 @@ func (s *Service) writeMedia(ctx context.Context, conn *websocket.Conn, m *media
 			}
 		case <-validate.C:
 			if _, err := s.authenticate(ctx, token); err != nil {
+				s.mu.Lock()
+				m.terminal = true
+				s.mu.Unlock()
 				return
 			}
 			s.mu.Lock()

@@ -191,3 +191,9 @@ bound FCM delivery. A failed push does not turn acceptance into authority.
 `connect_push_sent_total` and `connect_push_failures_total` expose delivery attempts
 without device tokens, call IDs or user labels. FCM success is provider acceptance,
 not proof that a phone rang. One API process owns all calls; restarts end calls.
+
+Established calls tolerate one fixed ten-second same-session reconnect window;
+media closes during the interruption. A resumed socket must confirm the reserved
+call before fresh media attaches. Replacement sessions, malformed packets and
+revocation fail closed. Clients bound their own retries to eight seconds and never
+replay invite/accept/hang-up commands. See the signaling/media contracts.
