@@ -97,3 +97,24 @@ func TestMediaReconnectStartsFreshRTPAndPreservesCall(t *testing.T) {
 	wantCall(t, b, "ended", "incoming", "0123456789")
 	wantAck(t, b, request, id)
 }
+
+func TestRevocationEndsEstablishedCallWithoutResumeWindow(t *testing.T) {
+	f, a, b, ta, tb, id := acceptedCall(t)
+	_ = openMedia(t, f, ta, id)
+	_ = openMedia(t, f, tb, id)
+	wantCall(t, a, "connected", "outgoing", "9876543210")
+	wantCall(t, b, "connected", "incoming", "0123456789")
+	f.mu.Lock()
+	delete(f.profiles, ta)
+	f.mu.Unlock()
+	ended := wantCall(t, b, "ended", "incoming", "0123456789")
+	if ended.Reason != "disconnected" {
+		t.Fatal("revocation did not fail closed")
+	}
+	f.s.mu.Lock()
+	grace := f.s.calls[id].resumeUntil
+	f.s.mu.Unlock()
+	if !grace.IsZero() {
+		t.Fatal("revoked session was offered resumption")
+	}
+}

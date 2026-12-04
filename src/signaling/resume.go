@@ -37,3 +37,15 @@ func (s *Service) detachEstablished(p *peer, c *call, now time.Time) bool {
 	stop(p)
 	return true
 }
+
+// Authentication failures fail closed rather than offering network resumption.
+func (s *Service) invalidatePeer(p *peer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.peers[p.profile.CIDN] != p {
+		return
+	}
+	if c := s.calls[p.callID]; c != nil && c.state != "ended" {
+		s.end(c, "disconnected", time.Now())
+	}
+}

@@ -157,6 +157,7 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if current, err := s.authenticate(ctx, token); err != nil || current.AccountID != profile.AccountID {
+			s.invalidatePeer(p)
 			return
 		}
 		if cmd.Type == "invite" {
@@ -181,10 +182,12 @@ func (s *Service) write(ctx context.Context, conn *websocket.Conn, p *peer, toke
 			return
 		case <-validate.C:
 			if _, err := s.authenticate(ctx, token); err != nil {
+				s.invalidatePeer(p)
 				return
 			}
 		case event := <-p.out:
 			if _, err := s.authenticate(ctx, token); err != nil {
+				s.invalidatePeer(p)
 				return
 			}
 			writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

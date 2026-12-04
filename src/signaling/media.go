@@ -203,9 +203,7 @@ func (s *Service) writeMedia(ctx context.Context, conn *websocket.Conn, m *media
 			}
 		case <-validate.C:
 			if _, err := s.authenticate(ctx, token); err != nil {
-				s.mu.Lock()
-				m.terminal = true
-				s.mu.Unlock()
+				s.invalidatePeer(m.owner)
 				return
 			}
 			s.mu.Lock()
