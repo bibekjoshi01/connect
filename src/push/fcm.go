@@ -39,7 +39,14 @@ func New(ctx context.Context, project, path string) (*Sender, error) {
 	if err != nil || len(raw) > 65536 {
 		return nil, ErrUnavailable
 	}
-	credentials, err := google.CredentialsFromJSON(ctx, raw, "https://www.googleapis.com/auth/firebase.messaging")
+	// OAuth refreshes use the credential context, not an individual send's
+	// context. Bound that HTTP client too, or a stuck token endpoint could pin
+	// every worker even though the FCM request itself has a deadline.
+	tokenClient := *oauth2.NewClient(ctx, nil)
+	tokenClient.Timeout = 2 * time.Second
+	tokenClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	credentialContext := context.WithValue(ctx, oauth2.HTTPClient, &tokenClient)
+	credentials, err := google.CredentialsFromJSON(credentialContext, raw, "https://www.googleapis.com/auth/firebase.messaging")
 	if err != nil {
 		return nil, ErrUnavailable
 	}
