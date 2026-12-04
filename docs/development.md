@@ -169,3 +169,13 @@ loopback and runs two real Dart controllers/transport clients with temporary,
 private synthetic sessions. This verifies wire compatibility and two-way call
 control without a production account or phone. It does not verify PostgreSQL auth,
 Nginx, Android lifecycle, audio or deployed-server acceptance.
+
+## Relayed voice
+
+`src/signaling/media.go` attaches at most one media WebSocket per live signaling
+peer after acceptance. Sessions must match the exact signaling-session digest.
+Both media peers produce a `connected` snapshot; hangup, shutdown, revocation,
+malformed/replayed audio or disconnect closes both media sockets. Queues retain
+six frames and drop oldest; session checks run periodically rather than per frame.
+The server relays but never records audio, with TLS on each leg and no E2EE claim.
+See `contracts/signaling/media-v1.md` for packet/bound/trust details.

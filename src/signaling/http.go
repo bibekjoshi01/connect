@@ -3,6 +3,7 @@ package signaling
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/signaling", s.serveHTTP)
+	mux.HandleFunc("/v1/calls/{call_id}/media", s.serveMediaHTTP)
 }
 func httpError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -38,36 +40,36 @@ func (s *Service) authenticate(ctx context.Context, token string) (accounts.Prof
 	defer cancel()
 	return s.auth(ctx, token)
 }
-func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
+func (s *Service) authorizeSocket(w http.ResponseWriter, r *http.Request, protocol string) (accounts.Profile, string, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if !transport.IsHTTPS(r) && !(s.development && net.ParseIP(host).IsLoopback()) {
 		httpError(w, 400, "https_required")
-		return
+		return accounts.Profile{}, "", false
 	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		httpError(w, 405, "invalid_request")
-		return
+		return accounts.Profile{}, "", false
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Origin")) != 0 {
 		httpError(w, 400, "invalid_request")
-		return
+		return accounts.Profile{}, "", false
 	}
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
 		httpError(w, 401, "unauthorized")
-		return
+		return accounts.Profile{}, "", false
 	}
 	parts := strings.Split(values[0], " ")
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		httpError(w, 401, "unauthorized")
-		return
+		return accounts.Profile{}, "", false
 	}
 	if _, err := accounts.DecodeValue(parts[1]); err != nil {
 		httpError(w, 401, "unauthorized")
-		return
+		return accounts.Profile{}, "", false
 	}
 	profile, err := s.authenticate(r.Context(), parts[1])
 	if err != nil {
@@ -76,26 +78,46 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			httpError(w, 503, "unavailable")
 		}
-		return
+		return accounts.Profile{}, "", false
 	}
 	protocols := r.Header.Values("Sec-WebSocket-Protocol")
-	if len(protocols) != 1 || strings.TrimSpace(protocols[0]) != Subprotocol {
+	if len(protocols) != 1 || strings.TrimSpace(protocols[0]) != protocol {
 		httpError(w, 400, "invalid_request")
-		return
+		return accounts.Profile{}, "", false
 	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		httpError(w, 400, "invalid_request")
+		return accounts.Profile{}, "", false
+	}
+	return profile, parts[1], true
+}
+
+func acceptSocket(w http.ResponseWriter, r *http.Request, protocol string) *websocket.Conn {
 	// Clear HTTP request deadlines only for a validated upgrade. Each WebSocket
 	// write, ping and auth operation has its own bounded deadline below.
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		httpError(w, 400, "invalid_request")
-		return
+		return nil
 	}
 	controller := http.NewResponseController(w)
 	if controller.SetReadDeadline(time.Time{}) != nil || controller.SetWriteDeadline(time.Time{}) != nil {
 		httpError(w, 503, "unavailable")
+		return nil
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		return nil
+	}
+	return conn
+}
+
+func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	profile, token, ok := s.authorizeSocket(w, r, Subprotocol)
+	if !ok {
 		return
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
-	if err != nil {
+	conn := acceptSocket(w, r, Subprotocol)
+	if conn == nil {
 		return
 	}
 	defer conn.CloseNow()
@@ -107,13 +129,16 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusTryAgainLater, failure)
 		return
 	}
+	s.mu.Lock()
+	p.sessionTag = sha256.Sum256([]byte(token))
+	s.mu.Unlock()
 	defer s.leave(p)
 	written := make(chan struct{})
 	go func() {
 		defer close(written)
 		defer cancel()
 		defer conn.CloseNow()
-		s.write(ctx, conn, p, parts[1])
+		s.write(ctx, conn, p, token)
 	}()
 	defer func() { cancel(); _ = conn.CloseNow(); <-written }()
 	window, commands := time.Now(), 0
@@ -135,7 +160,7 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = conn.Close(websocket.StatusPolicyViolation, "rate_limited")
 			return
 		}
-		if current, err := s.authenticate(ctx, parts[1]); err != nil || current.AccountID != profile.AccountID {
+		if current, err := s.authenticate(ctx, token); err != nil || current.AccountID != profile.AccountID {
 			return
 		}
 		s.command(p, cmd, time.Now())

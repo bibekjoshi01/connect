@@ -34,17 +34,17 @@ sudo systemctl status connect-server.service --no-pager -l
 sudo curl --fail --unix-socket /run/connect-server/api.sock http://localhost/readyz
 ```
 
-This signaling update needs no new migration or `.env` setting. For future schema
+This voice-relay update needs no new migration or `.env` setting. For future schema
 updates, apply migrations before restarting; never reset the application database.
 
 ## 3. Enable WebSocket forwarding in Nginx
 
-Edit `/etc/nginx/conf.d/connect-server.conf`. Add this location inside the existing
+Edit `/etc/nginx/conf.d/connect-server.conf`. Replace the old signaling WebSocket location with this location inside the existing
 HTTPS `server` block for `connect.bibekjoshi01.com.np`, next to the REST location.
 Keep the existing REST and TLS configuration:
 
 ```nginx
-location = /v1/signaling {
+location ~ ^/v1/(signaling|calls/[0-9a-f-]+/media)$ {
     proxy_pass http://unix:/run/connect-server/api.sock;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
@@ -79,8 +79,9 @@ accounts. Keep both apps open and both phones unlocked. If a connection banner
 appears, tap Connect. Dial the other CIDN; the receiver should see an incoming-call
 screen. Test accept/reject, caller cancellation and hang-up in both directions.
 
-There is no audible ringtone, vibration or voice audio yet. Acceptance is call
-control only. Background/locked-screen delivery is not implemented. Test these
+The updated native app supports foreground two-way voice through the trusted TLS
+relay. No audible ringtone/vibration is implemented. Acceptance alone is not an
+audio connection; both sides must grant microphone permission and attach media. Background/locked-screen delivery is not implemented. Test these
 phone behaviors explicitly; local interoperability tests do not establish them.
 Run one API process for this milestone: presence/call state is in memory and a
 restart ends existing calls. Redis and TURN are not required for this stage.

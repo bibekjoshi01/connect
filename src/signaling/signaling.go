@@ -1,8 +1,9 @@
-// Package signaling owns bounded, process-local call control. It carries no media.
+// Package signaling owns bounded, process-local call control. Voice frames use an authenticated, bounded relay.
 package signaling
 
 import (
 	"context"
+	"crypto/sha256"
 	"sync"
 	"time"
 
@@ -50,11 +51,13 @@ type Event struct {
 	Call      *Snapshot `json:"call,omitempty"`
 }
 type peer struct {
-	profile accounts.Profile
-	out     chan Event
-	done    chan struct{}
-	stopped bool
-	callID  string
+	profile    accounts.Profile
+	out        chan Event
+	done       chan struct{}
+	stopped    bool
+	callID     string
+	sessionTag [sha256.Size]byte
+	media      *mediaPeer
 }
 type call struct {
 	id             string
@@ -201,6 +204,10 @@ func (s *Service) end(c *call, reason string, now time.Time) {
 		if p.callID == c.id {
 			p.callID = ""
 		}
+		if p.media != nil && p.media.callID == c.id {
+			stopMedia(p.media)
+			p.media = nil
+		}
 	}
 	s.notify(c)
 }
@@ -214,6 +221,8 @@ func (s *Service) expire(now time.Time) {
 			s.end(c, "no_answer", now)
 		case "accepted":
 			s.end(c, "setup_timeout", now)
+		case "connected":
+			s.end(c, "hangup", now)
 		case "ended":
 			delete(s.calls, id)
 		}
@@ -289,7 +298,7 @@ func (s *Service) command(p *peer, cmd Command, now time.Time) {
 		s.end(c, "rejected", now)
 	case cmd.Type == "cancel" && c.caller == p && c.state == "ringing":
 		s.end(c, "cancelled", now)
-	case cmd.Type == "hangup" && c.state == "accepted":
+	case cmd.Type == "hangup" && (c.state == "accepted" || c.state == "connected"):
 		s.end(c, "hangup", now)
 	default:
 		fail("conflict")

@@ -1,6 +1,6 @@
 # Connect Server
 
-Go API for accounts, CIDN login, seven-day sessions, recovery codes and foreground call signaling.
+Go API for accounts, CIDN login, seven-day sessions, recovery codes and foreground call signaling and relayed voice transport.
 
 ## Setup
 
@@ -81,8 +81,9 @@ Current API contracts:
 
 `/v1/signaling` coordinates authenticated foreground calls over WebSocket. It
 supports invite, accept, reject, cancel and hang-up, with busy/offline errors,
-timeouts and session revocation. It carries no audio and supports one API process.
+timeouts and session revocation. Audio uses a separate authenticated TLS WebSocket relay. Both channels support one API process.
 The canonical [signaling contract](contracts/signaling/v1.md) defines messages and
 limits. No extra environment variables, DB migration, Redis or TURN are needed.
 Nginx needs the WebSocket headers described in [deployment notes](docs/deploy.md).
-Native media and mobile call integration are the next milestones.
+The native mobile media integration uses the [media v1 contract](contracts/signaling/media-v1.md).
+TLS protects each leg; the server is trusted with audio. This is not end-to-end encryption.
