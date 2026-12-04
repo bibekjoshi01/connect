@@ -90,7 +90,7 @@ the pinned upstream assets/licenses and refresh `VERSION` checksums together.
 ## Database migrations
 
 `src/migrations/00001_auth_accounts.sql` is a fresh-database baseline, version 1.
-Migrations are explicit commands; API startup never migrates or resets data.
+Migration 2 adds session-bound push registrations. Migrations are explicit commands; API startup never migrates or resets data.
 Do not rewrite applied migrations or automatically reset an application database.
 Older migration histories need a separate data-preserving transition.
 
@@ -154,7 +154,7 @@ automated checks do not imply manual or device acceptance.
 WebSocket transport. `contracts/signaling/v1.md` is the canonical wire contract.
 Identity comes from the account service; clients cannot submit a caller identity.
 Every command and outbound event revalidates the session, with a two-second
-periodic check. Database errors fail closed. The new socket replaces the old one. A pending pushed invite survives callee socket loss until its 30-second deadline, and can be adopted only by the same live session. Active call disconnect ends the call.
+periodic check. Database errors fail closed. The new socket replaces the old one. A pending pushed invite survives callee socket loss until its 30-second deadline, and can be adopted only by the same live session. Established calls can resume within a fixed grace window; see below.
 
 Server tests open real local TLS WebSockets and check routing, participant
 authority, state races, strict envelopes, limits, revocation and HTTP-deadline
@@ -197,3 +197,10 @@ media closes during the interruption. A resumed socket must confirm the reserved
 call before fresh media attaches. Replacement sessions, malformed packets and
 revocation fail closed. Clients bound their own retries to eight seconds and never
 replay invite/accept/hang-up commands. See the signaling/media contracts.
+
+Optional Nginx integration uses an isolated fixture in `tests/integration/testdata`,
+not deployable infrastructure files. With a local Nginx executable, run
+`CONNECT_TEST_NGINX_BINARY=/absolute/path/to/nginx make integration` against an empty
+`connect_test`. It tests HTTPS, header overwriting, protected operational paths,
+real signaling, binary media and hang-up over the inherited Unix socket.
+The current VPS runbook is `deploy.md`; older infra-template instructions were removed.

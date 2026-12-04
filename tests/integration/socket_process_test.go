@@ -122,7 +122,7 @@ func testSocketAccountProcess(t *testing.T) {
 	if json.Unmarshal(raw, &session) != nil || session.Profile.CIDN == "" {
 		t.Fatal("invalid socket registration response")
 	}
-	t.Run("real Nginx HTTPS proxy", func(t *testing.T) { testNginxSocketProxy(t, path, session.Profile.CIDN) })
+	t.Run("real Nginx HTTPS proxy", func(t *testing.T) { testNginxSocketProxy(t, path, session) })
 	if cmd.Process.Signal(syscall.SIGTERM) != nil {
 		t.Fatal("signal socket API")
 	}
@@ -143,7 +143,7 @@ func testSocketAccountProcess(t *testing.T) {
 	}
 }
 
-func testNginxSocketProxy(t *testing.T, socketPath, cidn string) {
+func testNginxSocketProxy(t *testing.T, socketPath string, session accounts.Session) {
 	binary := os.Getenv("CONNECT_TEST_NGINX_BINARY")
 	if binary == "" {
 		t.Skip("set CONNECT_TEST_NGINX_BINARY to validate real Nginx")
@@ -159,7 +159,7 @@ func testNginxSocketProxy(t *testing.T, socketPath, cidn string) {
 		return strings.TrimPrefix(listener.Addr().String(), "127.0.0.1:")
 	}
 	httpPort, httpsPort := port(), port()
-	raw, err := os.ReadFile("../../infra/nginx/connect-server.conf")
+	raw, err := os.ReadFile("testdata/nginx.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +218,7 @@ func testNginxSocketProxy(t *testing.T, socketPath, cidn string) {
 	if !ready {
 		t.Fatal("Nginx HTTPS did not reach protected API")
 	}
+	testProxiedCall(t, client, base, session)
 	for _, route := range []string{"/docs", "/metrics", "/healthz", "/readyz", "/.env"} {
 		response, err := client.Get(base + route)
 		if err != nil {
@@ -230,7 +231,7 @@ func testNginxSocketProxy(t *testing.T, socketPath, cidn string) {
 		}
 	}
 	for i := 0; i < 11; i++ {
-		body, _ := json.Marshal(map[string]string{"cidn": cidn, "password": "wrong"})
+		body, _ := json.Marshal(map[string]string{"cidn": session.Profile.CIDN, "password": "wrong"})
 		request, _ := http.NewRequest("POST", base+"/v1/sessions", bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-Real-IP", "198.51.100."+strings.Repeat("1", i%3+1))
