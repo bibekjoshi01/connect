@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -149,6 +150,9 @@ func testAccountProcessCase(t *testing.T, environment string, legacyFlag bool) {
 	if err != nil || response.StatusCode != 201 || !bytes.Contains(body, []byte(`"recovery_codes"`)) {
 		t.Fatal("account routes were not always available in built API")
 	}
+	t.Run("authenticated signaling", func(t *testing.T) {
+		testProcessSignaling(t, client, baseURL, body, "signal_"+environment+fmt.Sprint(legacyFlag))
+	})
 	if cmd.Process.Signal(syscall.SIGTERM) != nil {
 		t.Fatal("signal API")
 	}

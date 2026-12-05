@@ -1,6 +1,6 @@
 # Connect Server
 
-Go API for accounts, CIDN login, seven-day sessions and recovery codes.
+Go API for accounts, CIDN login, seven-day sessions, recovery codes and call signaling, Android incoming push and relayed voice transport.
 
 ## Setup
 
@@ -43,8 +43,8 @@ In development, open [Swagger UI](http://127.0.0.1:8080/docs) to explore and try
 the account and operational APIs. Adjust the port to match `.env`. `/docs` and
 its specs/assets return `404` outside `APP_ENV=development`.
 
-For Nginx, systemd service/socket files and `/var/www/projects/connect-server`,
-follow [deployment commands](docs/deployment.md).
+For updates to the existing manual Nginx/systemd deployment in
+`/var/www/projects/connect-server`, follow [deployment commands](docs/deploy.md).
 
 ## Commands
 
@@ -76,3 +76,16 @@ Current API contracts:
 
 - [Accounts v1](contracts/rest/accounts-v1.openapi.yaml)
 - [Health, readiness and metrics](contracts/rest/health-v1.openapi.yaml)
+
+## Calling milestone
+
+`/v1/signaling` coordinates authenticated calls over WebSocket. It
+supports invite, accept, reject, cancel and hang-up, with busy/offline errors,
+timeouts and session revocation. Audio uses a separate authenticated TLS WebSocket relay. Both channels support one API process.
+The canonical [signaling contract](contracts/signaling/v1.md) defines messages and
+limits. Incoming Android calls use migration 2 and optional `FCM_PROJECT_ID` / `FCM_CREDENTIALS_FILE` settings. Configure these during deployment; private Firebase keys stay on the server. Redis and TURN are not used.
+Nginx needs the WebSocket headers described in [deployment notes](docs/deploy.md).
+The native mobile media integration uses the [media v1 contract](contracts/signaling/media-v1.md).
+TLS protects each leg; the server is trusted with audio. This is not end-to-end encryption.
+
+Established calls support bounded same-session reconnection. Deployment and physical two-phone acceptance steps are in [deploy.md](docs/deploy.md).

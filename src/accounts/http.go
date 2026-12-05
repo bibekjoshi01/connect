@@ -142,13 +142,15 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		allowed = "POST"
 	case "/v1/me":
 		allowed = "GET, PATCH"
+	case "/v1/me/push-token":
+		allowed = "PUT, DELETE"
 	case "/v1/sessions/current":
 		allowed = "DELETE"
 	default:
 		reply(w, 404, map[string]string{"error": "invalid_request"})
 		return
 	}
-	if r.Method != allowed && !(r.URL.Path == "/v1/me" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)) {
+	if r.URL.Path != "/v1/me/push-token" && r.Method != allowed && !(r.URL.Path == "/v1/me" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)) {
 		w.Header().Set("Allow", allowed)
 		reply(w, 405, map[string]string{"error": "invalid_request"})
 		return
@@ -165,6 +167,34 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, err)
 			return
 		}
+	}
+	if r.URL.Path == "/v1/me/push-token" {
+		if r.Method == http.MethodDelete {
+			if err := a.service.DeletePushToken(ctx, token); err != nil {
+				failure(w, err)
+				return
+			}
+			reply(w, 204, nil)
+			return
+		}
+		if r.Method != http.MethodPut {
+			w.Header().Set("Allow", "PUT, DELETE")
+			reply(w, 405, map[string]string{"error": "invalid_request"})
+			return
+		}
+		var body struct {
+			Token string `json:"token"`
+		}
+		if decode(w, r, &body, "token") != nil {
+			failure(w, ErrInvalid)
+			return
+		}
+		if err := a.service.SetPushToken(ctx, token, body.Token); err != nil {
+			failure(w, err)
+			return
+		}
+		reply(w, 204, nil)
+		return
 	}
 	if r.Method == http.MethodGet {
 		result, err := a.service.Profile(ctx, token)

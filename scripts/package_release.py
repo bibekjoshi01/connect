@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package Linux executables and deployment files; never include private settings."""
+"""Package Linux executables and public notices; never include private settings."""
 
 import argparse
 import json
@@ -12,10 +12,6 @@ DEPLOY_FILES = (
     (".build/connect-api", "bin/connect-api"),
     (".build/connect-migrate", "bin/connect-migrate"),
     (".env.example", ".env.example"),
-    ("infra/nginx/connect-server.conf", "infra/nginx/connect-server.conf"),
-    ("infra/nginx/connect-server.http.conf", "infra/nginx/connect-server.http.conf"),
-    ("infra/systemd/connect-server.service", "infra/systemd/connect-server.service"),
-    ("infra/systemd/connect-server.socket", "infra/systemd/connect-server.socket"),
     ("src/accounts/password-blocklist.LICENSE", "licenses/SecLists-LICENSE"),
     ("src/accounts/password-blocklist.json", "licenses/SecLists-provenance.json"),
     ("src/httpserver/swagger/LICENSE", "licenses/SwaggerUI-LICENSE"),

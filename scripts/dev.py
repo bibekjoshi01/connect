@@ -20,7 +20,7 @@ def load_environment(required="DATABASE_URL"):
             if not separator:
                 raise SystemExit(".env must contain simple KEY=value entries.")
             key = key.strip()
-            if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL", "TEST_DATABASE_URL") or key.startswith(("DB_", "API_TLS_")):
+            if key in ("API_LISTEN_ADDR", "APP_ENV", "DATABASE_URL", "TEST_DATABASE_URL") or key.startswith(("DB_", "API_TLS_", "FCM_")):
                 env.setdefault(key, value.strip())
     if not env.get(required):
         raise SystemExit(f"Set {required} in .env or the process environment.")

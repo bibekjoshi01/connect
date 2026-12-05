@@ -30,13 +30,15 @@ var (
 )
 
 // readinessQuery returns the highest applied migration version and whether the
-// baseline auth tables exist.
+// baseline auth tables exist. $1 is the expected migration version: the
+// push_devices table is only required once that version is 2 or higher.
 const readinessQuery = `SELECT COALESCE(MAX(version_id), 0),
   to_regnamespace('connect') IS NOT NULL
   AND to_regclass('connect.accounts') IS NOT NULL
   AND to_regclass('connect.sessions') IS NOT NULL
   AND to_regclass('connect.recovery_codes') IS NOT NULL
   AND to_regclass('connect.auth_limits') IS NOT NULL
+  AND ($1 < 2 OR to_regclass('connect.push_devices') IS NOT NULL)
  FROM public.goose_db_version WHERE is_applied`
 
 // Open creates a pooled PostgreSQL handle from the configuration.
@@ -80,7 +82,7 @@ func WaitAvailable(ctx context.Context, db *sql.DB, attemptTimeout time.Duration
 func Ready(ctx context.Context, db *sql.DB, expectedVersion int64) error {
 	var version int64
 	var authSchemaExists bool
-	if err := db.QueryRowContext(ctx, readinessQuery).Scan(&version, &authSchemaExists); err != nil {
+	if err := db.QueryRowContext(ctx, readinessQuery, expectedVersion).Scan(&version, &authSchemaExists); err != nil {
 		return errReadiness
 	}
 	if version != expectedVersion || !authSchemaExists {

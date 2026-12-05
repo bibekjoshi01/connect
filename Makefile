@@ -3,6 +3,7 @@ SHELL := /bin/bash
 GO ?= go
 PYTHON ?= python3
 RELEASE_ARCH ?= amd64
+CLIENT_DIR ?= ../connect-client
 GOVULNCHECK_VERSION := v1.10.0
 ROOT_DIR := $(CURDIR)
 BUILD_DIR := $(ROOT_DIR)/.build
@@ -10,7 +11,7 @@ export GOCACHE := $(ROOT_DIR)/.cache/go-build
 export GOMODCACHE := $(ROOT_DIR)/.cache/go-mod
 export CONNECT_API_TEST_BINARY := $(BUILD_DIR)/connect-api
 
-.PHONY: help env run migrate build release test lint check format integration security
+.PHONY: help env run migrate build release test lint check format integration security signaling-interop
 
 help:
 	@echo 'Run these commands from the connect-server root:'
@@ -24,6 +25,7 @@ help:
 	@echo '  make check        Run lint, unit tests and builds'
 	@echo '  make format       Format Go source'
 	@echo '  make integration  Test against a separate empty local connect_test database'
+	@echo '  make signaling-interop  Test two Dart calling clients against the Go service (CLIENT_DIR optional)'
 	@echo '  make security     Scan Go dependencies for vulnerabilities'
 
 env:
@@ -62,3 +64,6 @@ integration: build
 
 security:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+signaling-interop:
+	CONNECT_CLIENT_DIR="$(abspath $(CLIENT_DIR))" $(GO) test -race -count=1 -run '^TestMobileSignalingInterop$$' -timeout=90s ./src/signaling

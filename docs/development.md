@@ -11,10 +11,7 @@ metrics have their own packages directly under `src/`.
 
 The OpenAPI files in [contracts/rest](../contracts/rest) are canonical. Coordinate
 request, response and error changes with the client team. Update implementation,
-contracts and relevant tests together. The first account API uses `/v1`; only
-password/CIDN authentication is implemented; 2FA, calling and mobile
-auth integration remain future work. Backend tests do not establish mobile or
-manual acceptance.
+contracts and relevant tests together. The first account API uses `/v1`. Password/CIDN authentication, call signaling, a trusted WSS voice relay and incoming push are implemented. 2FA remains future work. Backend tests do not establish physical-device or manual acceptance.
 
 ## Auth behavior to preserve
 
@@ -72,7 +69,7 @@ The server exports signals; it does not provision an external alerting service.
 settings. Auth routes also require a direct loopback peer for HTTP requests;
 forwarded headers cannot bypass this boundary. `APP_ENV=production` and `test`
 require HTTPS: direct TCP uses certificate/key files; the permission-restricted
-systemd Unix socket accepts Nginx HTTPS metadata instead. See [deployment](deployment.md). Authentication, validation,
+systemd Unix socket accepts Nginx HTTPS metadata instead. See [deployment](deploy.md). Authentication, validation,
 rate limits and session checks remain active in every environment.
 
 ## API documentation
@@ -91,7 +88,7 @@ the pinned upstream assets/licenses and refresh `VERSION` checksums together.
 ## Database migrations
 
 `src/migrations/00001_auth_accounts.sql` is a fresh-database baseline, version 1.
-Migrations are explicit commands; API startup never migrates or resets data.
+Migration 2 adds session-bound push registrations. Migrations are explicit commands; API startup never migrates or resets data.
 Do not rewrite applied migrations or automatically reset an application database.
 Older migration histories need a separate data-preserving transition.
 
@@ -148,3 +145,60 @@ Check `/healthz` for liveness and `/readyz` for database/schema readiness.
 Keep tokens, passwords, recovery codes and private environment values out of
 saved examples, screenshots and test reports. Record what was actually tested;
 automated checks do not imply manual or device acceptance.
+
+## Signaling ownership
+
+`src/signaling` owns process-local presence, bounded call state and authenticated
+WebSocket transport. `contracts/signaling/v1.md` is the canonical wire contract.
+Identity comes from the account service; clients cannot submit a caller identity.
+Every command and outbound event revalidates the session, with a two-second
+periodic check. Database errors fail closed. The new socket replaces the old one. A pending pushed invite survives callee socket loss until its 30-second deadline, and can be adopted only by the same live session. Established calls can resume within a fixed grace window; see below.
+
+Server tests open real local TLS WebSockets and check routing, participant
+authority, state races, strict envelopes, limits, revocation and HTTP-deadline
+reset. The PostgreSQL process integration suite also exercises signaling using real
+sessions. No production accounts are used. This is call control only; acceptance
+does not imply a media connection or background ringing.
+
+Run `make signaling-interop` with the sibling client checkout available (or pass
+`CLIENT_DIR=/path/to/connect-client`). It starts the real Go signaling service on
+loopback and runs two real Dart controllers/transport clients with temporary,
+private synthetic sessions. This verifies wire compatibility and two-way call
+control without a production account or phone. It does not verify PostgreSQL auth,
+Nginx, Android lifecycle, audio or deployed-server acceptance.
+
+## Relayed voice
+
+`src/signaling/media.go` attaches at most one media WebSocket per live signaling
+peer after acceptance. Sessions must match the exact signaling-session digest.
+Both media peers produce a `connected` snapshot; hangup, shutdown, revocation,
+malformed/replayed audio or disconnect closes both media sockets. Queues retain
+six frames and drop oldest; session checks run periodically rather than per frame.
+The server relays but never records audio, with TLS on each leg and no E2EE claim.
+See `contracts/signaling/media-v1.md` for packet/bound/trust details.
+
+## Incoming Android calls
+
+Migration 2 adds session-bound private push registrations; apply `connect-migrate up`
+before starting this build. Rollback refuses to discard registrations. See
+[push contract](../contracts/signaling/push-v1.md) and [deployment](deploy.md).
+Only a live session's registration can receive an invite; a replacement session
+cannot adopt a previous session's call. Push is a bounded, expiring notification hint;
+answer requires an authenticated server snapshot. Four workers and a 32-job queue
+bound FCM delivery. A failed push does not turn acceptance into authority.
+`connect_push_sent_total` and `connect_push_failures_total` expose delivery attempts
+without device tokens, call IDs or user labels. FCM success is provider acceptance,
+not proof that a phone rang. One API process owns all calls; restarts end calls.
+
+Established calls tolerate one fixed ten-second same-session reconnect window;
+media closes during the interruption. A resumed socket must confirm the reserved
+call before fresh media attaches. Replacement sessions, malformed packets and
+revocation fail closed. Clients bound their own retries to eight seconds and never
+replay invite/accept/hang-up commands. See the signaling/media contracts.
+
+Optional Nginx integration uses an isolated fixture in `tests/integration/testdata`,
+not deployable infrastructure files. With a local Nginx executable, run
+`CONNECT_TEST_NGINX_BINARY=/absolute/path/to/nginx make integration` against an empty
+`connect_test`. It tests HTTPS, header overwriting, protected operational paths,
+real signaling, binary media and hang-up over the inherited Unix socket.
+The current VPS runbook is `deploy.md`; older infra-template instructions were removed.

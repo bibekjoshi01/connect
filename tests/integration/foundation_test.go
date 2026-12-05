@@ -163,14 +163,17 @@ func TestPostgresFoundation(t *testing.T) {
 		if _, err := db.ExecContext(ctx, "CREATE TABLE connect.qa_guard (id integer)"); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := provider.Down(ctx); err != nil {
+			t.Fatal("rollback additive empty push table", err)
+		}
 		if _, err := provider.Down(ctx); err == nil {
 			t.Fatal("rollback deleted nonempty application namespace")
 		}
 		version, err := provider.GetDBVersion(ctx)
-		if err != nil || version != migrations.LatestVersion {
-			t.Fatal("failed rollback changed migration version")
+		if err != nil || version != 1 {
+			t.Fatal("failed baseline rollback changed migration version")
 		}
-		if err := database.Ready(ctx, db, migrations.LatestVersion); err != nil {
+		if err := database.Ready(ctx, db, 1); err != nil {
 			t.Fatal("failed rollback removed auth tables")
 		}
 		if _, err := db.ExecContext(ctx, "DROP TABLE connect.qa_guard"); err != nil {
@@ -181,7 +184,7 @@ func TestPostgresFoundation(t *testing.T) {
 		}
 	})
 
-	if _, err := provider.Down(ctx); err != nil {
+	if _, err := provider.DownTo(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Ready(ctx, db, migrations.LatestVersion); err == nil {
@@ -198,8 +201,8 @@ func TestPostgresFoundation(t *testing.T) {
 			t.Fatal("legacy schema-only database reported auth readiness")
 		}
 		applied, err := provider.Up(ctx)
-		if err != nil || len(applied) != 0 {
-			t.Fatal("baseline attempted to rewrite existing version-one database")
+		if err == nil || len(applied) != 0 {
+			t.Fatal("new migration must fail closed on a legacy schema without auth tables")
 		}
 		if countSQL(t, db, `SELECT count(*) FROM connect.legacy_guard`) != 1 {
 			t.Fatal("existing data was changed")
@@ -241,12 +244,13 @@ func TestPostgresFoundation(t *testing.T) {
 		t.Fatal("migrated service was not ready")
 	}
 	t.Run("built account process", func(t *testing.T) { testAccountProcess(t) })
+	t.Run("push registration", func(t *testing.T) { testPushRegistration(t, db) })
 	t.Run("account backend", func(t *testing.T) { testAccounts(t, db) })
 	// Only successful runs clean up the objects this test created. Failed runs
 	// retain their fixtures for inspection; never reset an existing schema.
 	if !t.Failed() {
 		resetAccounts(t, db)
-		if _, err := provider.Down(ctx); err != nil {
+		if _, err := provider.DownTo(ctx, 0); err != nil {
 			t.Fatal("clean up test schema", err)
 		}
 		if _, err := db.ExecContext(ctx, `DROP TABLE public.goose_db_version`); err != nil {

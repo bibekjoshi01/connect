@@ -9,6 +9,11 @@ import package_release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_packaged_public_assets_exist_in_checkout(self):
+        for source, _ in package_release.DEPLOY_FILES:
+            if not source.startswith(".build/"):
+                self.assertTrue((package_release.ROOT / source).is_file(), source)
+
     def test_archive_is_allowlisted_and_contains_linux_executables(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

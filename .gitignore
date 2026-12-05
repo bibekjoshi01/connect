@@ -26,3 +26,9 @@ __pycache__/
 # Keep the certificate folder, never its contents.
 /certs/*
 !/certs/.gitkeep
+
+# Private Firebase server credentials
+firebase-admin*.json
+service-account*.json
+
+/secrets/
